@@ -26,6 +26,30 @@ from plot import plot_results_STAT_utils
 # Prevent ROOT from stealing focus when plotting
 ROOT.gROOT.SetBatch(True)
 
+METADATA=set(['centrality_max', 'centrality_max_all', 'centrality_min', 'centrality_min_all', 'event_weight_all', 'pt_hat'])
+GROUPS=('hadron', 'hadron_correlations', 'inclusive_chjet', 'inclusive_jet', 'semi_inclusive_chjet', 'dijet')
+def selected_events(frame):
+    if 'event_weight' in frame:
+        return bool(frame['event_weight'].notna().any())
+    unexpected=set(frame.columns)-METADATA
+    if unexpected:
+        raise ValueError('Selected observables without event_weight: '+repr(sorted(unexpected)))
+    if len(frame) and 'event_weight_all' not in frame:
+        raise ValueError('Nonempty rows require all-event weights when selected weights are absent')
+    return False
+
+def centralities(config):
+    result=[]
+    for group in GROUPS:
+        for block in config.get(group,{}).values():
+            for pair in block.get('centrality',[]):
+                if not isinstance(pair,list) or len(pair)!=2 or not 0<=pair[0]<pair[1]<=100:
+                    raise ValueError('Invalid configured centrality: '+repr(pair))
+                if pair not in result:result.append(list(pair))
+    return result
+
+
+
 ################################################################
 class HistogramResults(common_base.CommonBase):
 
@@ -132,7 +156,7 @@ class HistogramResults(common_base.CommonBase):
     def histogram_results(self):
 
         # only executed if there is at least one non-empty event
-        if self.observables_df['event_weight'].notna().sum() > 0:
+        if selected_events(self.observables_df):
             # Hadron histograms
             self.histogram_hadron_observables(observable_type='hadron')
 
@@ -153,6 +177,14 @@ class HistogramResults(common_base.CommonBase):
                     self.histogram_jet_observables(observable_type='dijet', jet_collection_label=jet_collection_label)
         else:
             print("\tWARNING: There are no entries in the observables df. Will only write event level QA.")
+            if self.is_AA:
+                # Empty chunks still contribute all-event normalization for each
+                # configured observable bin. Never fabricate selected weights.
+                self.observable_centrality_list = centralities(self.config)
+                if not self.use_event_based_centrality:
+                    self.event_centrality_min = self.event_centrality_min_all
+                    self.event_centrality_max = self.event_centrality_max_all
+
 
         # QA histograms
         # NOTE: These histograms still work even if there are no observables (well, at least many of them,
