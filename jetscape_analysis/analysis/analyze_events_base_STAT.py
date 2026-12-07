@@ -106,6 +106,9 @@ class AnalyzeJetscapeEvents_BaseSTAT(common_base.CommonBase):
         self.centrality = [0, 0]
         self.centrality_range = [100, 0]  # Will be updated dynamically
         self.centrality_range_from_runinfo = False
+        # Events per hydro background in real-time hydro runs (1 without reuse), from the run info.
+        # None if unknown, e.g. without run info. Used to group events by hydro for uncertainties.
+        self.n_reuse_hydro: int | None = None
 
         if self.is_AA:
             # There are many paths in AA that fall back to using event-based centrality, so we assume it's the
@@ -146,7 +149,10 @@ class AnalyzeJetscapeEvents_BaseSTAT(common_base.CommonBase):
 
                         elif self.soft_sector_execution_type == "real_time_hydro":
                             # Centrality varies per event
-                            pass
+                            if _run_info.get("set_reuse_hydro") is False:
+                                self.n_reuse_hydro = 1
+                            elif _run_info.get("set_reuse_hydro") and _run_info.get("n_reuse_hydro"):
+                                self.n_reuse_hydro = int(_run_info["n_reuse_hydro"])
                 else:
                     # Based on the filename, it doesn't appear to be a standard production.
                     # We'll continue with event-based centrality - e.g. if generated outside of the usual steering

@@ -41,6 +41,49 @@ def qn_vector_path(hadron_path: Path | str) -> Path:
     return hadron_path.with_name(QN_VECTOR_LABEL.join(hadron_path.name.rsplit(HADRONS_LABEL, 1)))
 
 
+# Per-event column holding the hydro jackknife group of events used by scalar-product observables.
+JACKKNIFE_GROUP_COLUMN = "hydro_jackknife_group"
+
+
+def hydro_source(hadron_path: Path | str) -> str:
+    """Name of the JETSCAPE run (job) a hadron file comes from, without the chunk index.
+
+    ``jetscape_PbPb_Run0005_5020_0001_final_state_hadrons_00.parquet`` -> ``jetscape_PbPb_Run0005_5020_0001``.
+    Hydro backgrounds never span runs, so (source, hydro index) identifies a hydro.
+    """
+    name = Path(hadron_path).name
+    if HADRONS_LABEL not in name:
+        return Path(hadron_path).stem
+    return name.rsplit(HADRONS_LABEL, 1)[0].rstrip("_")
+
+
+@attrs.define
+class HydroGrouping:
+    """Assigns events to hydro jackknife groups.
+
+    With ``n_reuse_hydro`` unknown, the whole run counts as one hydro. That is conservative: groups are
+    coarser, but never split a hydro.
+    """
+
+    source: str
+    n_reuse_hydro: int | None
+    n_groups: int = scalar_product.N_JACKKNIFE_GROUPS
+    centrality_conflicts: int = 0
+    _centrality: dict[int, float] = attrs.field(factory=dict)
+
+    def group(self, event_id: int, centrality: float | None = None) -> int:
+        """Jackknife group of an event. Counts events whose centrality differs from their hydro's first event."""
+        if self.n_reuse_hydro is None:
+            hydro = 0
+        else:
+            hydro = scalar_product.hydro_index(event_id, self.n_reuse_hydro)
+            if centrality is not None:
+                first = self._centrality.setdefault(hydro, float(centrality))
+                if abs(first - float(centrality)) > 1e-3:
+                    self.centrality_conflicts += 1
+        return scalar_product.jackknife_group(self.source, hydro, self.n_groups)
+
+
 @attrs.frozen
 class SPSettings:
     """Configuration of one scalar-product observable."""

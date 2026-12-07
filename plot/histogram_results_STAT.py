@@ -17,6 +17,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 import ROOT  # pyright: ignore [reportMissingImports]
 import yaml
+from jetscape_analysis.analysis.utils import scalar_product, soft_reference
 from jetscape_analysis.base import common_base, helpers
 # Aliased to avoid clashing with the `observable` loop variable used pervasively in this file.
 from jetscape_analysis.data_curation import observable as observable_module
@@ -625,6 +626,7 @@ class HistogramResults(common_base.CommonBase):
                             self.histogram_sp_reference(
                                 column_name=f"{observable_type}_{observable}_reference", centrality=centrality
                             )
+                            self.histogram_sp_jackknife(observable_type, observable, bins=bins, centrality=centrality)
 
     # -------------------------------------------------------------------------------------------
     # Soft reference of a scalar-product observable: Re(Q_A Q_B*), one value per soft sample.
@@ -652,6 +654,67 @@ class HistogramResults(common_base.CommonBase):
         h.SetBinContent(3, float(len(selected)))
         h.SetEntries(len(selected))
         self.output_list.append(h)
+
+    # -------------------------------------------------------------------------------------------
+    # Per-hydro-group accumulators of a scalar-product observable, for the jackknife uncertainty.
+    #
+    # The same fills as the numerator, yield and reference histograms, split by the event's hydro
+    # jackknife group (y axis, one bin per group). TH2D, additive under hadd and never scaled:
+    #   h_<obs>[_holes]_jackknife_<cent>         sum of w * Re(u_n Q_opp*) per (pT, group)
+    #   h_<obs>[_holes]_denom_jackknife_<cent>   sum of w per (pT, group)
+    #   h_<obs>_reference_jackknife_<cent>       [sum, sum of squares, count] of Re(Q_A Q_B*) per group
+    # -------------------------------------------------------------------------------------------
+    def histogram_sp_jackknife(self, observable_type: str, observable: str, bins, centrality: list[int]) -> None:
+        group_column = soft_reference.JACKKNIFE_GROUP_COLUMN
+        reference_column = f"{observable_type}_{observable}_reference"
+        if group_column not in self.observables_df.columns or reference_column not in self.observables_df.columns:
+            return
+        n_groups = scalar_product.N_JACKKNIFE_GROUPS
+        groups = pd.to_numeric(self.observables_df[group_column], errors="coerce").to_numpy(dtype=np.float64)
+        references = pd.to_numeric(self.observables_df[reference_column], errors="coerce").to_numpy(dtype=np.float64)
+        accepted = [
+            i
+            for i in range(len(groups))
+            if np.isfinite(groups[i])
+            and np.isfinite(references[i])
+            and self.centrality_accepted(centrality, event_index=i)
+        ]
+        if not accepted:
+            return
+
+        reference = np.zeros((n_groups, 3))
+        np.add.at(
+            reference,
+            groups[accepted].astype(int),
+            np.column_stack([references[accepted], references[accepted] ** 2, np.ones(len(accepted))]),
+        )
+        hname = f"h_{reference_column}_jackknife_{centrality}"
+        h = ROOT.TH2D(hname, hname, 3, 0, 3, n_groups, 0, n_groups)
+        for g in range(n_groups):
+            for j in range(3):
+                h.SetBinContent(j + 1, g + 1, float(reference[g, j]))
+        h.SetEntries(len(accepted))
+        self.output_list.append(h)
+
+        for suffix in ("", "_holes"):
+            column_name = f"{observable_type}_{observable}{suffix}"
+            if column_name not in self.observables_df.columns:
+                continue
+            col = self.observables_df[column_name]
+            hname = f"h_{column_name}_jackknife_{centrality}"
+            hname_denom = f"h_{column_name}_denom_jackknife_{centrality}"
+            h = ROOT.TH2D(hname, hname, len(bins) - 1, bins, n_groups, 0, n_groups)
+            h_denom = ROOT.TH2D(hname_denom, hname_denom, len(bins) - 1, bins, n_groups, 0, n_groups)
+            for i in accepted:
+                values = col.iloc[i]
+                if not isinstance(values, (list, np.ndarray)) or len(values) == 0:
+                    continue
+                y = groups[i] + 0.5
+                for value in values:
+                    h.Fill(value[0], y, self.weights[i] * value[1])
+                    h_denom.Fill(value[0], y, self.weights[i])
+            self.output_list.append(h)
+            self.output_list.append(h_denom)
 
     # -------------------------------------------------------------------------------------------
     # Histogram hadron correlation observables

@@ -21,11 +21,17 @@ In both, the oversampling cancels, so samples with different k can be merged.
 The default is ``"none"``, the count-weighted analog of ATLAS Eq. (5) (EPJC 78 (2018) 997, Sec. 4.2), where the
 forward-calorimeter flow vector is a tower-ET-weighted sum divided by the fixed number of towers.
 
+Uncertainties: events that share a hydro background are correlated, so the statistical uncertainty is a
+delete-one-group jackknife over hydros. Each hydro goes to one of ``N_JACKKNIFE_GROUPS`` fixed groups
+(:func:`jackknife_group`), the accumulators are also filled per group, and :func:`jackknife` forms the
+delete-one-group estimates after aggregation. Per-group accumulators stay additive across files.
+
 .. codeauthor:: Lipei Du
 """
 
 from __future__ import annotations
 
+import zlib
 from typing import Literal
 
 import attrs
@@ -34,6 +40,7 @@ import numpy.typing as npt
 
 Normalization = Literal["count", "none"]
 _EDGE_TOLERANCE = 1e-6
+N_JACKKNIFE_GROUPS = 20
 
 
 def window_masks(
@@ -221,3 +228,95 @@ def finalize(
     value = mean / root
     error = np.sqrt(mean_var + mean**2 * reference_var / (4 * reference**2)) / root
     return SPResult(value=value, error=error, reference=reference, reference_error=np.sqrt(reference_var))
+
+
+def hydro_index(event_id: int, n_reuse_hydro: int) -> int:
+    """Index of the hydro background of an event within one JETSCAPE run (event IDs start at 1)."""
+    if n_reuse_hydro < 1:
+        msg = f"n_reuse_hydro must be positive, got {n_reuse_hydro}"
+        raise ValueError(msg)
+    return (int(event_id) - 1) // int(n_reuse_hydro)
+
+
+def jackknife_group(source: str, hydro: int, n_groups: int = N_JACKKNIFE_GROUPS) -> int:
+    """Stable jackknife group of a hydro background.
+
+    Args:
+        source: Identifies the JETSCAPE run the hydro belongs to (hydros never span runs), e.g. "Run0005_0001".
+        hydro: Hydro index within that run, from :func:`hydro_index`.
+        n_groups: Number of jackknife groups.
+    Returns:
+        A group in [0, n_groups), the same on every machine and in every process.
+    """
+    return zlib.crc32(f"{source}:{int(hydro)}".encode()) % n_groups
+
+
+def _ratio(
+    numerator: npt.NDArray[np.float64],
+    yield_: npt.NDArray[np.float64],
+    reference_sum: npt.NDArray[np.float64] | float,
+    n_reference: npt.NDArray[np.float64] | float,
+) -> npt.NDArray[np.float64]:
+    """(numerator / yield) / sqrt(reference_sum / n_reference), NaN where undefined. Broadcasts over groups."""
+    yield_ = np.asarray(yield_, dtype=np.float64)
+    n_reference = np.asarray(n_reference, dtype=np.float64)
+    reference = np.asarray(reference_sum, dtype=np.float64) / np.where(n_reference > 0, n_reference, 1.0)
+    reference_ok = ((n_reference > 0) & (reference > 0))[..., np.newaxis]
+    root = np.sqrt(np.where(reference_ok, reference[..., np.newaxis], 1.0))
+    value = np.asarray(numerator, dtype=np.float64) / np.where(yield_ > 0, yield_, 1.0) / root
+    return np.where((yield_ > 0) & reference_ok, value, np.nan)
+
+
+@attrs.frozen
+class JackknifeResult:
+    """Delete-one-group jackknife of v_n{SP}. NaN marks bins where the jackknife is undefined."""
+
+    value: npt.NDArray[np.float64]
+    error: npt.NDArray[np.float64]
+    n_groups: int
+
+
+def jackknife(
+    numerator: npt.NDArray[np.float64],
+    yield_: npt.NDArray[np.float64],
+    reference: npt.NDArray[np.float64],
+    numerator_holes: npt.NDArray[np.float64] | None = None,
+    yield_holes: npt.NDArray[np.float64] | None = None,
+) -> JackknifeResult:
+    """Jackknife v_n{SP} over hydro groups from per-group accumulators.
+
+    Args:
+        numerator: Sum of w Re(u_n Q_opp*) per group and pT bin, shape (n_groups, n_bins).
+        yield_: Sum of w per group and pT bin, same shape.
+        reference: [sum of Re(Q_A Q_B*), sum of squares, count] per group, shape (n_groups, 3).
+        numerator_holes, yield_holes: Hole contributions per group and pT bin, subtracted from both.
+    Returns:
+        The full-sample value and the jackknife error sqrt((G-1)/G sum_g (v_(g) - mean v_(g))^2), where
+        v_(g) leaves out group g and G counts the groups holding at least one soft sample. A bin's error
+        is NaN if fewer than two groups are filled or any leave-one-out estimate is undefined there.
+    """
+    num = np.asarray(numerator, dtype=np.float64)
+    yld = np.asarray(yield_, dtype=np.float64)
+    if numerator_holes is not None:
+        num = num - np.asarray(numerator_holes, dtype=np.float64)
+    if yield_holes is not None:
+        yld = yld - np.asarray(yield_holes, dtype=np.float64)
+    ref = np.asarray(reference, dtype=np.float64)
+    if num.ndim != 2 or yld.shape != num.shape or ref.shape != (num.shape[0], 3):
+        msg = f"Inconsistent jackknife shapes: numerator {num.shape}, yield {yld.shape}, reference {ref.shape}"
+        raise ValueError(msg)
+
+    value = _ratio(num.sum(axis=0), yld.sum(axis=0), ref[:, 0].sum(), ref[:, 2].sum())
+    filled = ref[:, 2] > 0
+    n_groups = int(np.sum(filled))
+    if n_groups < 2:
+        return JackknifeResult(value=value, error=np.full_like(value, np.nan), n_groups=n_groups)
+    num, yld, ref = num[filled], yld[filled], ref[filled]
+    leave_out = _ratio(
+        num.sum(axis=0) - num, yld.sum(axis=0) - yld, ref[:, 0].sum() - ref[:, 0], ref[:, 2].sum() - ref[:, 2]
+    )
+    with np.errstate(invalid="ignore"):
+        spread = np.sum((leave_out - leave_out.mean(axis=0)) ** 2, axis=0)
+    error = np.sqrt((n_groups - 1) / n_groups * spread)
+    error = np.where(np.all(np.isfinite(leave_out), axis=0), error, np.nan)
+    return JackknifeResult(value=value, error=error, n_groups=n_groups)

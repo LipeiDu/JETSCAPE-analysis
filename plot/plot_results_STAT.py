@@ -1415,8 +1415,34 @@ class PlotResults(common_base.CommonBase):
     #   h_<obs>_denom_<cent>       sum of w per pT bin
     #   ..._holes_...              the same for holes, subtracted from both
     #   h_<obs>_reference_<cent>   SP only: [sum, sum of squares, count] of Re(Q_A Q_B*)
+    #   h_<obs>[...]_jackknife_<cent>  SP only: the same per hydro group, for the jackknife errors
     # The ratio does not depend on the xsec/weight-sum normalization, so the raw histograms are used.
     # -------------------------------------------------------------------------------------------
+    def sp_jackknife_accumulators(self, prefix, centrality):
+        """Per-hydro-group accumulators of a scalar-product observable as (n_groups, n_bins) arrays, or None."""
+
+        def read(name, n_x=None):
+            h = self.input_file.Get(name)
+            if not h:
+                return None
+            n_x = h.GetNbinsX() if n_x is None else n_x
+            return np.array([[h.GetBinContent(i, g) for i in range(1, n_x + 1)] for g in range(1, h.GetNbinsY() + 1)])
+
+        groups = {
+            "num": read(f"{prefix}_jackknife_{centrality}"),
+            "yld": read(f"{prefix}_denom_jackknife_{centrality}"),
+            "reference": read(f"{prefix}_reference_jackknife_{centrality}", n_x=3),
+        }
+        if any(v is None for v in groups.values()):
+            return None
+        holes = {
+            "num_holes": read(f"{prefix}_holes_jackknife_{centrality}"),
+            "yld_holes": read(f"{prefix}_holes_denom_jackknife_{centrality}"),
+        }
+        if all(v is not None for v in holes.values()):
+            groups.update(holes)
+        return groups
+
     def construct_v2_histogram(self, observable_type, observable, centrality):
         prefix = f"h_{observable_type}_{observable}"
 
@@ -1446,10 +1472,24 @@ class PlotResults(common_base.CommonBase):
                 logger.warning(f"Missing soft reference for {observable} {centrality}")
                 return
             reference = [h_reference.GetBinContent(i) for i in (1, 2, 3)]
+            groups = self.sp_jackknife_accumulators(prefix, centrality)
             for label, holes in (("", True), ("_unsubtracted", False)):
                 holes_args = (num_holes, num_holes_var, yld_holes, yld_holes_var) if holes else ()
                 sp = scalar_product.finalize(num, num_var, yld, yld_var, *reference, *holes_args)
-                results[label] = (sp.value, sp.error)
+                error = sp.error
+                if groups is None:
+                    logger.warning(f"{observable} {centrality}: no hydro jackknife groups; first-order errors")
+                else:
+                    jk_holes = (groups["num_holes"], groups["yld_holes"]) if holes and "num_holes" in groups else ()
+                    jk = scalar_product.jackknife(groups["num"], groups["yld"], groups["reference"], *jk_holes)
+                    defined = np.isfinite(jk.error)
+                    error = np.where(defined, jk.error, sp.error)
+                    n_fallback = int(np.sum(np.isfinite(sp.value) & ~defined))
+                    fallback = f"; first-order errors in {n_fallback} bins" if n_fallback else ""
+                    logger.info(
+                        f"{observable}{label} {centrality}: jackknife over {jk.n_groups} hydro groups{fallback}"
+                    )
+                results[label] = (sp.value, error)
             logger.info(f"{observable} {centrality}: <Re(Q_A Q_B*)> = {sp.reference:.6g} +- {sp.reference_error:.3g}")
         else:
             for label, holes in (("", True), ("_unsubtracted", False)):

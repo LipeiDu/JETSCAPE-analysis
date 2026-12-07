@@ -144,3 +144,29 @@ def test_weighted_mean_with_holes() -> None:
     np.testing.assert_allclose(variance[0], 0.75 / 25 + 0.04 * 15 / 25)
     assert np.isnan(mean[1:]).all()
     assert np.isnan(variance[1:]).all()
+
+
+def test_hydro_source() -> None:
+    assert (
+        soft_reference.hydro_source("/x/jetscape_PbPb_Run0005_5020_0001_final_state_hadrons_00.parquet")
+        == "jetscape_PbPb_Run0005_5020_0001"
+    )
+    # Chunks of one run share the source, so their hydros land in the same groups.
+    assert soft_reference.hydro_source("a_final_state_hadrons_00.parquet") == soft_reference.hydro_source(
+        "a_final_state_hadrons_01.parquet"
+    )
+    assert soft_reference.hydro_source("/x/custom.parquet") == "custom"
+
+
+def test_hydro_grouping() -> None:
+    grouping = soft_reference.HydroGrouping(source="run", n_reuse_hydro=3)
+    groups = [grouping.group(e, centrality=5.0 if e <= 3 else 7.0) for e in range(1, 7)]
+    assert groups[:3] == [scalar_product.jackknife_group("run", 0)] * 3
+    assert groups[3:] == [scalar_product.jackknife_group("run", 1)] * 3
+    assert grouping.centrality_conflicts == 0
+    grouping.group(2, centrality=9.0)
+    assert grouping.centrality_conflicts == 1
+
+    whole_run = soft_reference.HydroGrouping(source="run", n_reuse_hydro=None)
+    assert {whole_run.group(e, centrality=float(e)) for e in range(1, 50)} == {scalar_product.jackknife_group("run", 0)}
+    assert whole_run.centrality_conflicts == 0

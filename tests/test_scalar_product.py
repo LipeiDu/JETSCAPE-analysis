@@ -197,3 +197,140 @@ def test_empty_window_marks_event_invalid() -> None:
     )
     assert not ref.valid[0]
     assert np.isnan(ref.product()[0])
+
+
+def test_hydro_index_and_groups() -> None:
+    assert [sp.hydro_index(e, 3) for e in range(1, 8)] == [0, 0, 0, 1, 1, 1, 2]
+    with pytest.raises(ValueError, match="positive"):
+        sp.hydro_index(1, 0)
+    groups = [sp.jackknife_group("Run0005_0001", h) for h in range(2000)]
+    assert groups == [sp.jackknife_group("Run0005_0001", h) for h in range(2000)]
+    assert min(groups) == 0
+    assert max(groups) == sp.N_JACKKNIFE_GROUPS - 1
+    assert np.bincount(groups).min() > 2000 / sp.N_JACKKNIFE_GROUPS / 2
+    assert sp.jackknife_group("Run0005_0001", 0) != sp.jackknife_group("Run0005_0002", 0) or sp.jackknife_group(
+        "Run0005_0001", 1
+    ) != sp.jackknife_group("Run0005_0002", 1)
+
+
+def _hydro_toy(
+    seed: int, n_hydros: int, events_per_hydro: int, v2_hard_spread: float, weighted: bool = True
+) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """Per-event accumulators for events grouped into hydros.
+
+    Each hydro has its own event plane and hard v2 (mean 0.05, spread ``v2_hard_spread``), so events of one
+    hydro are correlated when the spread is non-zero. Each event has an independent soft sample.
+    Returns per-event accumulators (num, yld, num_holes, yld_holes of shape (n_events, n_bins); ref of shape
+    (n_events,)) and the hydro index of each event.
+    """
+    rng = np.random.default_rng(seed)
+    n_bins = PT_EDGES.size - 1
+    n_events = n_hydros * events_per_hydro
+    out = {k: np.zeros((n_events, n_bins)) for k in ("num", "yld", "num_holes", "yld_holes")}
+    out["ref"] = np.zeros(n_events)
+    hydro = np.repeat(np.arange(n_hydros), events_per_hydro)
+    v2_ref = 0.08
+    for h in range(n_hydros):
+        psi = rng.uniform(-np.pi, np.pi)
+        v2_hard = 0.05 + v2_hard_spread * rng.standard_normal()
+        for i in np.flatnonzero(hydro == h):
+            q_a, q_b = (v2_ref * np.exp(2j * psi) + 0.03 * (rng.standard_normal(2) @ [1, 1j]) for _ in range(2))
+            out["ref"][i] = (q_a * np.conj(q_b)).real
+            w = rng.lognormal(0.0, 1.0) if weighted else 1.0
+            for key, n_particles in (("", 300), ("_holes", 30)):
+                pt = rng.uniform(5, 40, n_particles)
+                eta = rng.uniform(-2.5, 2.5, n_particles)
+                phi = _sample_phi(rng, n_particles, v2_hard, psi)
+                terms = sp.particle_terms(phi, eta, q_a, q_b, HARMONIC)
+                b = np.digitize(pt, PT_EDGES) - 1
+                np.add.at(out[f"num{key}"][i], b, w * terms)
+                np.add.at(out[f"yld{key}"][i], b, w)
+    return out, hydro
+
+
+def _group_sums(per_event: dict[str, np.ndarray], groups: np.ndarray, n_groups: int) -> dict[str, np.ndarray]:
+    sums = {}
+    for key in ("num", "yld", "num_holes", "yld_holes"):
+        sums[key] = np.zeros((n_groups, per_event[key].shape[1]))
+        np.add.at(sums[key], groups, per_event[key])
+    sums["ref"] = np.zeros((n_groups, 3))
+    np.add.at(
+        sums["ref"], groups, np.column_stack([per_event["ref"], per_event["ref"] ** 2, np.ones_like(per_event["ref"])])
+    )
+    return sums
+
+
+def test_jackknife_matches_brute_force_leave_one_out() -> None:
+    per_event, hydro = _hydro_toy(seed=11, n_hydros=12, events_per_hydro=4, v2_hard_spread=0.02)
+    groups = np.array([sp.jackknife_group("RunTest", h, n_groups=5) for h in hydro])
+    sums = _group_sums(per_event, groups, n_groups=5)
+    result = sp.jackknife(sums["num"], sums["yld"], sums["ref"], sums["num_holes"], sums["yld_holes"])
+
+    def full(mask: np.ndarray) -> np.ndarray:
+        num = per_event["num"][mask].sum(axis=0) - per_event["num_holes"][mask].sum(axis=0)
+        yld = per_event["yld"][mask].sum(axis=0) - per_event["yld_holes"][mask].sum(axis=0)
+        return num / yld / np.sqrt(per_event["ref"][mask].mean())
+
+    filled = np.unique(groups)
+    leave_out = np.array([full(groups != g) for g in filled])
+    g = filled.size
+    expected_error = np.sqrt((g - 1) / g * np.sum((leave_out - leave_out.mean(axis=0)) ** 2, axis=0))
+    assert result.n_groups == g
+    np.testing.assert_allclose(result.value, full(np.ones_like(groups, dtype=bool)), rtol=1e-12)
+    np.testing.assert_allclose(result.error, expected_error, rtol=1e-10)
+    # The full-sample value agrees with finalize.
+    final = sp.finalize(
+        sums["num"].sum(axis=0),
+        np.zeros(PT_EDGES.size - 1),
+        sums["yld"].sum(axis=0),
+        np.zeros(PT_EDGES.size - 1),
+        *sums["ref"].sum(axis=0),
+        sums["num_holes"].sum(axis=0),
+        None,
+        sums["yld_holes"].sum(axis=0),
+        None,
+    )
+    np.testing.assert_allclose(result.value, final.value, rtol=1e-12)
+
+
+def test_jackknife_sees_hydro_correlations() -> None:
+    """Independent events: jackknife ~ first-order error. Correlated within hydros: jackknife is larger."""
+
+    def errors(spread: float, events_per_hydro: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
+        per_event, hydro = _hydro_toy(
+            seed,
+            n_hydros=400 // events_per_hydro,
+            events_per_hydro=events_per_hydro,
+            v2_hard_spread=spread,
+            weighted=False,
+        )
+        groups = np.array([sp.jackknife_group(f"Run{seed}", h) for h in hydro])
+        sums = _group_sums(per_event, groups, sp.N_JACKKNIFE_GROUPS)
+        jk = sp.jackknife(sums["num"], sums["yld"], sums["ref"])
+        return jk.error, jk.value
+
+    independent = np.concatenate([errors(0.0, 1, seed)[0] for seed in range(3)])
+    correlated = np.concatenate([errors(0.05, 40, seed)[0] for seed in range(3)])
+    assert np.all(np.isfinite(independent))
+    assert np.all(np.isfinite(correlated))
+    assert np.mean(correlated) > 2 * np.mean(independent)
+
+
+def test_jackknife_undefined_cases() -> None:
+    n_bins = 2
+    num = np.ones((3, n_bins))
+    yld = np.ones((3, n_bins))
+    ref = np.array([[1.0, 1.0, 1.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+    single = sp.jackknife(num, yld, ref)
+    assert single.n_groups == 1
+    assert np.all(np.isnan(single.error))
+    np.testing.assert_allclose(single.value, [1.0, 1.0])
+    # A bin filled by one group only: leaving it out empties the bin, so its error is undefined.
+    yld = np.array([[1.0, 1.0], [0.0, 1.0], [0.0, 1.0]])
+    num = yld.copy()
+    ref = np.array([[1.0, 1.0, 1.0]] * 3)
+    partial = sp.jackknife(num, yld, ref)
+    assert np.isnan(partial.error[0])
+    assert np.isfinite(partial.error[1])
+    with pytest.raises(ValueError, match="shapes"):
+        sp.jackknife(num, yld, ref[:2])

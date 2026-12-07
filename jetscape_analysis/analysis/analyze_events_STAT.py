@@ -87,6 +87,7 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
     def initialize_soft_reference(self) -> None:
         self.sp_settings: dict[str, soft_reference.SPSettings] = {}
         self.soft_reference: soft_reference.SoftReferenceTable | None = None
+        self.hydro_grouping: soft_reference.HydroGrouping | None = None
         self.sp_event_counts = {"used": 0, "missing": 0, "centrality_mismatch": 0}
         sp_settings = soft_reference.sp_observables(self.hadron_correlation_observables)
         if not sp_settings:
@@ -104,6 +105,14 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
             return
         self.soft_reference = soft_reference.load_soft_reference(qn_path, sp_settings)
         self.sp_settings = sp_settings
+        self.hydro_grouping = soft_reference.HydroGrouping(
+            source=soft_reference.hydro_source(self.input_file_hadrons), n_reuse_hydro=self.n_reuse_hydro
+        )
+        if self.n_reuse_hydro is None:
+            logger.warning(
+                "n_reuse_hydro is not in the run info; uncertainties of scalar-product observables "
+                "resample whole runs instead of hydros."
+            )
         logger.info(
             f"Loaded soft reference for {sorted(sp_settings)} from {qn_path} "
             f"({len(self.soft_reference.event_ids)} events)"
@@ -114,6 +123,12 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
         if self.sp_settings:
             counts = self.sp_event_counts
             logger.info(f"Scalar-product soft reference: {counts}")
+            assert self.hydro_grouping is not None
+            if self.hydro_grouping.centrality_conflicts:
+                logger.warning(
+                    f"{self.hydro_grouping.centrality_conflicts} events have a different centrality from the "
+                    f"first event of their hydro (n_reuse_hydro = {self.n_reuse_hydro}); check the run info."
+                )
             if counts["missing"] or counts["centrality_mismatch"]:
                 logger.warning(
                     f"{counts['missing']} events had no Qn-vector entry and "
@@ -590,6 +605,7 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
         Events without a defined reference (no Qn entry, empty window) are skipped for these observables.
         """
         assert self.soft_reference is not None
+        assert self.hydro_grouping is not None
         row = self.soft_reference.row(int(event["event_ID"])) if "event_ID" in event else None
         if row is None:
             self.sp_event_counts["missing"] += 1
@@ -598,6 +614,7 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
             self.sp_event_counts["centrality_mismatch"] += 1
             return
         self.sp_event_counts["used"] += 1
+        group = self.hydro_grouping.group(int(event["event_ID"]), self.soft_reference.centrality[row])
 
         collections = [("", fj_hadrons_positive, pid_hadrons_positive)]
         if self.is_AA:
@@ -619,6 +636,7 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
                 continue
             q_a, q_b = reference
             self.observable_dict_event[f"hadron_correlation_{name}_reference"] = (q_a * np.conj(q_b)).real
+            self.observable_dict_event[soft_reference.JACKKNIFE_GROUP_COLUMN] = group
             for suffix, (pt, eta, phi, pid) in kinematics.items():
                 selected = soft_reference.select_particles(pt, eta, pid, settings)
                 if not np.any(selected):
