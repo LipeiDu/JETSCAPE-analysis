@@ -21,7 +21,7 @@ import pandas as pd
 import ROOT  # pyright: ignore [reportMissingImports]
 import uproot
 import yaml
-from jetscape_analysis.analysis.utils import scalar_product
+from jetscape_analysis.analysis.utils import cumulant, scalar_product, soft_reference
 from jetscape_analysis.base import common_base, helpers
 from jetscape_analysis.data_curation import observable as observable_module
 from plot import plot_results_STAT_utils
@@ -796,6 +796,8 @@ class PlotResults(common_base.CommonBase):
                 "v4_sp_atlas",
                 "v2_sp_cms",
                 "v2_ep_atlas",
+                "v2_four_particle_cumulants_alice",
+                "v2_four_particle_cumulants_cms",
                 "dihadron_star",
             ]
         else:
@@ -1537,9 +1539,79 @@ class PlotResults(common_base.CommonBase):
         logger.info(f"{observable} {centrality}: three-subevent mean resolution^2 = {sp.reference:.6g}")
         return results
 
+    def _cumulant_accumulators(self, prefix, centrality, groups=False):
+        """POI accumulators of a v_n{4} observable (cumulant.PARTICLE_KEYS), or None if absent.
+
+        With groups=True, the per-hydro-group arrays (n_groups, n_bins) from the jackknife TH2D.
+        """
+        names = dict(zip(cumulant.PARTICLE_KEYS, ("", "_denom", "_four", "_four_denom"), strict=True))
+        out = {}
+        for key, name in names.items():
+            if groups:
+                h = self.input_file.Get(f"{prefix}{name}_jackknife_{centrality}")
+                if not h:
+                    return None
+                out[key] = np.array(
+                    [[h.GetBinContent(i, g) for i in range(1, h.GetNbinsX() + 1)] for g in range(1, h.GetNbinsY() + 1)]
+                )
+            else:
+                values, _ = self._vn_accumulators(f"{prefix}{name}_{centrality}")
+                if values is None:
+                    return None
+                out[key] = values
+        return out
+
+    def _cumulant_vn(self, observable_type, observable, centrality):
+        """v_n{4}(pT) = -d{4}/(-c{4})^{3/4}, with and without hole subtraction, and hydro-jackknife errors.
+
+        Bins where v_n{4} or its jackknife error is undefined (c{4} >= 0 in the sample or a leave-one-out
+        sample, or no particles) are left empty.
+        """
+        prefix = f"h_{observable_type}_{observable}"
+        h_reference = self.input_file.Get(f"{prefix}_reference_{centrality}")
+        particles = self._cumulant_accumulators(prefix, centrality)
+        if not h_reference or particles is None:
+            logger.warning(f"Missing v_n{{4}} accumulators for {observable} {centrality}")
+            return {}
+        reference = {key: h_reference.GetBinContent(i) for i, key in enumerate(cumulant.REFERENCE_KEYS, start=1)}
+        holes = self._cumulant_accumulators(f"{prefix}_holes", centrality)
+        h_ref_groups = self.input_file.Get(f"{prefix}_reference_jackknife_{centrality}")
+        group_particles = self._cumulant_accumulators(prefix, centrality, groups=True)
+        group_holes = self._cumulant_accumulators(f"{prefix}_holes", centrality, groups=True)
+        results = {}
+        for label, subtract in (("", True), ("_unsubtracted", False)):
+            result = cumulant.finalize(reference, particles, holes if subtract else None)
+            error = np.full_like(result.value, np.nan)
+            if h_ref_groups and group_particles is not None:
+                ref_groups = np.array(
+                    [[h_ref_groups.GetBinContent(j, g) for j in range(1, 5)] for g in range(1, h_ref_groups.GetNbinsY() + 1)]
+                )
+                jk = cumulant.jackknife(ref_groups, group_particles, group_holes if subtract else None)
+                error = jk.error
+                logger.info(f"{observable}{label} {centrality}: jackknife over {jk.n_groups} hydro groups")
+            else:
+                logger.warning(f"{observable} {centrality}: no hydro jackknife groups; v_n{{4}} has no error")
+            undefined = np.isfinite(result.value) & ~np.isfinite(error)
+            if np.any(undefined):
+                logger.warning(
+                    f"{observable}{label} {centrality}: v_n{{4}} jackknife undefined in bins "
+                    f"{np.flatnonzero(undefined).tolist()}; left empty"
+                )
+            results[label] = (np.where(np.isfinite(error), result.value, np.nan), error)
+        logger.info(
+            f"{observable} {centrality}: <<2>> = {result.c2:.6g}, <<4>> = {result.c4:.6g}, c{{4}} = {result.cumulant:.6g}"
+        )
+        return results
+
     def construct_vn_histogram(self, observable_type, observable, centrality):
         prefix = f"h_{observable_type}_{observable}"
         h_num = self.input_file.Get(f"{prefix}_{centrality}")
+        if soft_reference.is_cumulant_observable(observable):
+            if not h_num:
+                logger.warning(f"Missing v_n{{4}} accumulators for {observable} {centrality}")
+                return
+            self._fill_vn_histograms(h_num, observable_type, observable, centrality, self._cumulant_vn(observable_type, observable, centrality))
+            return
         num, num_var = self._vn_accumulators(f"{prefix}_{centrality}")
         yld, yld_var = self._vn_accumulators(f"{prefix}_denom_{centrality}")
         if num is None or yld is None:
@@ -1570,6 +1642,9 @@ class PlotResults(common_base.CommonBase):
                 mean, variance = scalar_product.weighted_mean(*particles, *holes_args)
                 results[label] = (mean, np.sqrt(variance))
 
+        self._fill_vn_histograms(h_num, observable_type, observable, centrality, results)
+
+    def _fill_vn_histograms(self, h_num, observable_type, observable, centrality, results):
         for label, (values, errors) in results.items():
             h = h_num.Clone(f"jetscape_distribution{label}_{observable_type}_{observable}_{centrality}")
             h.Reset()

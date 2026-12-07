@@ -22,7 +22,7 @@ import numpy as np
 import numpy.typing as npt
 
 from jetscape_analysis.analysis.reader import parse_qn_vector
-from jetscape_analysis.analysis.utils import scalar_product
+from jetscape_analysis.analysis.utils import cumulant, scalar_product
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +186,60 @@ class SPSettings:
         )
 
 
+# Multi-particle cumulants against a midrapidity soft reference: v<n>_four_particle_cumulants_<experiment>
+_CUMULANT_NAME = re.compile(r"v(\d+)_four_particle_cumulants_")
+
+
+@attrs.frozen
+class CumulantSettings:
+    """Configuration of one four-particle cumulant observable, v_n{4}(pT).
+
+    The reference particles are the soft Qn cells within the particles' own acceptance |eta| < eta_max (no
+    eta gap), as ALICE and CMS do. The forward ``trigger_hadron`` windows of the scalar product do not apply.
+    """
+
+    name: str
+    pt: tuple[float, float]
+    eta_max: float
+    harmonic: int = 2
+
+    @property
+    def reference_eta(self) -> float:
+        return self.eta_max
+
+    @classmethod
+    def from_config(cls, name: str, block: Mapping[str, Any]) -> CumulantSettings:
+        match = _CUMULANT_NAME.match(name)
+        if match is None:
+            msg = f"{name} is not a four-particle cumulant observable (v<n>_four_particle_cumulants_<exp>)"
+            raise ValueError(msg)
+        for key in ("harmonic", "trigger_hadron"):
+            if key in block:
+                msg = f"{name}: remove '{key}'; the harmonic comes from the name and the reference is |eta| < associated_hadron.eta"
+                raise ValueError(msg)
+        pt = block["pt"]
+        return cls(
+            name=name,
+            pt=(float(pt[0]), float(pt[1])),
+            eta_max=float(block["associated_hadron"]["eta"]),
+            harmonic=int(match.group(1)),
+        )
+
+
+def is_cumulant_observable(name: str) -> bool:
+    """Four-particle cumulant observables, e.g. ``v2_four_particle_cumulants_alice``."""
+    return _CUMULANT_NAME.match(name) is not None
+
+
+def cumulant_observables(hadron_correlation_config: Mapping[str, Any]) -> dict[str, CumulantSettings]:
+    """Settings of the enabled four-particle cumulant observables."""
+    return {
+        name: CumulantSettings.from_config(name, block)
+        for name, block in hadron_correlation_config.items()
+        if isinstance(block, Mapping) and block.get("enabled", True) and is_cumulant_observable(name)
+    }
+
+
 def is_scalar_product_observable(name: str) -> bool:
     """Scalar-product observables with a forward soft reference, e.g. ``v2_sp_atlas`` or ``v3_sp_atlas``."""
     match = _QN_FLOW_NAME.match(name)
@@ -208,7 +262,10 @@ def sp_observables(hadron_correlation_config: Mapping[str, Any]) -> dict[str, SP
 
 
 def select_particles(
-    pt: npt.NDArray[np.float64], eta: npt.NDArray[np.float64], pid: npt.NDArray[np.int64], settings: SPSettings
+    pt: npt.NDArray[np.float64],
+    eta: npt.NDArray[np.float64],
+    pid: npt.NDArray[np.int64],
+    settings: SPSettings | CumulantSettings,
 ) -> npt.NDArray[np.bool_]:
     """High-pT charged hadrons inside the observable's pT range and |eta| acceptance."""
     pt = np.asarray(pt, dtype=np.float64)
@@ -234,6 +291,8 @@ class SoftReferenceTable:
     oversampling: npt.NDArray[np.float64]
     vectors: dict[str, scalar_product.ReferenceVectors]
     _row: dict[int, int] = attrs.field(alias="row")
+    # Four-particle cumulant observables: midrapidity Q_n, Q_2n and M per event
+    cumulants: dict[str, cumulant.ReferenceFlow] = attrs.field(factory=dict)
 
     def row(self, event_id: int) -> int | None:
         """Row of an event, or None if the sidecar has no such event."""
@@ -251,9 +310,23 @@ class SoftReferenceTable:
         q_c = None if vectors.q_c is None else complex(vectors.q_c[row])
         return complex(vectors.q_a[row]), complex(vectors.q_b[row]), q_c
 
+    def reference_flow(self, name: str, row: int) -> tuple[complex, complex, float] | None:
+        """(Q_n, Q_2n, M) of a cumulant observable for one event, or None if M < 4."""
+        flow = self.cumulants[name]
+        if not flow.valid[row]:
+            return None
+        return complex(flow.q_n[row]), complex(flow.q_2n[row]), float(flow.multiplicity[row])
 
-def load_soft_reference(path: Path | str, observables: Mapping[str, SPSettings]) -> SoftReferenceTable:
+
+def load_soft_reference(
+    path: Path | str,
+    observables: Mapping[str, SPSettings],
+    cumulants: Mapping[str, CumulantSettings] | None = None,
+) -> SoftReferenceTable:
     """Read a Qn-vector sidecar and build the reference vectors of each observable.
+
+    Scalar-product and event-plane observables get forward reference vectors; cumulant observables get the raw
+    midrapidity Q_n, Q_2n and multiplicity (no oversampling normalization: the combinatorics need counts).
 
     Raises:
         ValueError: If a window does not fit the stored grid or a harmonic was not stored.
@@ -287,6 +360,11 @@ def load_soft_reference(path: Path | str, observables: Mapping[str, SPSettings])
             reference = attrs.evolve(reference, q_c=q_c, valid=reference.valid & valid_c)
         vectors[name] = reference
 
+    flows = {}
+    for name, cumulant_settings in (cumulants or {}).items():
+        cells = cumulant.reference_cells(grid.eta_edges(), cumulant_settings.reference_eta)
+        flows[name] = cumulant.reference_flow(count, q_cos, q_sin, cells, cumulant_settings.harmonic)
+
     if len(np.unique(event_ids)) != len(event_ids):
         logger.warning(f"Duplicate event_IDs in {path}; the last occurrence is used")
     return SoftReferenceTable(
@@ -295,4 +373,5 @@ def load_soft_reference(path: Path | str, observables: Mapping[str, SPSettings])
         oversampling=oversampling,
         vectors=vectors,
         row={int(event_id): i for i, event_id in enumerate(event_ids)},
+        cumulants=flows,
     )

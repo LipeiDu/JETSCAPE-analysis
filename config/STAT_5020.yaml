@@ -1087,9 +1087,10 @@ hadron_correlation:
     # Measurement goes to 1.0 GeV, but we cut at 5 GeV to keep data volume reasonable
     pt: [5., 100.]
 
-    trigger_hadron:
-      # Reference is constructed inside of this range
-      eta: [3.0, 5.0]
+    # Q-cumulant v2{4}(pT). Reference particles: the soft Qn cells within the same |eta| < 1 (no eta gap; the
+    # paper defines none for the cumulants, although HEPData repeats the SP qualifier |Delta eta| > 3),
+    # summed over the Qn writer's pT range. Errors: hydro jackknife.
+    # Note: HEPData gives pT central values only, no bin edges.
     associated_hadron:
       eta: 1.0
 
@@ -1273,9 +1274,9 @@ hadron_correlation:
 
     xtitle: "#it{p}_{T} (GeV/#it{c})"
 
-    trigger_hadron:
-      # Reference is constructed inside of this range
-      eta: [2.8, 5.1]
+    # Q-cumulant v2{4}(pT) (Bilandzic et al., PRC 83 (2011) 044913). Reference particles: the soft Qn cells
+    # within the same |eta| < 0.8 (no eta gap, as ALICE), summed over the Qn writer's pT range. The harmonic
+    # comes from the name. Errors: hydro jackknife.
     associated_hadron:
       eta: 0.8
 

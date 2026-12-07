@@ -46,7 +46,7 @@ import pandas as pd
 import yaml
 
 from jetscape_analysis.analysis import analyze_events_base_STAT
-from jetscape_analysis.analysis.utils import scalar_product, soft_reference
+from jetscape_analysis.analysis.utils import cumulant, scalar_product, soft_reference
 from jetscape_analysis.base import helpers
 from jetscape_analysis.data_curation import observable
 
@@ -108,11 +108,13 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
 
     def initialize_soft_reference(self) -> None:
         self.sp_settings: dict[str, soft_reference.SPSettings] = {}
+        self.cumulant_settings: dict[str, soft_reference.CumulantSettings] = {}
         self.soft_reference: soft_reference.SoftReferenceTable | None = None
         self.hydro_grouping: soft_reference.HydroGrouping | None = None
         self.sp_event_counts = {"used": 0, "missing": 0, "centrality_mismatch": 0}
         sp_settings = soft_reference.sp_observables(self.hadron_correlation_observables)
-        if not sp_settings:
+        cumulant_settings = soft_reference.cumulant_observables(self.hadron_correlation_observables)
+        if not sp_settings and not cumulant_settings:
             return
         if not self.is_AA:
             logger.info("Scalar-product observables need a soft reference, which only AA has; skipping them.")
@@ -125,8 +127,9 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
         if not qn_path.exists():
             logger.warning(f"Qn-vector sidecar {qn_path} not found; skipping scalar-product observables.")
             return
-        self.soft_reference = soft_reference.load_soft_reference(qn_path, sp_settings)
+        self.soft_reference = soft_reference.load_soft_reference(qn_path, sp_settings, cumulant_settings)
         self.sp_settings = sp_settings
+        self.cumulant_settings = cumulant_settings
         self.hydro_grouping = soft_reference.HydroGrouping(
             source=soft_reference.hydro_source(self.input_file_hadrons), n_reuse_hydro=self.n_reuse_hydro
         )
@@ -136,13 +139,13 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
                 "resample whole runs instead of hydros."
             )
         logger.info(
-            f"Loaded soft reference for {sorted(sp_settings)} from {qn_path} "
+            f"Loaded soft reference for {sorted(sp_settings) + sorted(cumulant_settings)} from {qn_path} "
             f"({len(self.soft_reference.event_ids)} events)"
         )
 
     def analyze_jetscape_events(self) -> None:
         super().analyze_jetscape_events()
-        if self.sp_settings:
+        if self.sp_settings or self.cumulant_settings:
             counts = self.sp_event_counts
             logger.info(f"Scalar-product soft reference: {counts}")
             assert self.hydro_grouping is not None
@@ -304,7 +307,7 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
         #       other functions at a later date (after careful consideration whether the pre-filtering
         #       of triggers (as in the e.g. pion case) is actually useful.)
         self.fill_hadron_trigger_hadron_observables(fj_hadrons_positive, pid_hadrons_positive, status="+")
-        if self.sp_settings:
+        if self.sp_settings or self.cumulant_settings:
             self.fill_scalar_product_observables(
                 event, fj_hadrons_positive, pid_hadrons_positive, fj_hadrons_negative, pid_hadrons_negative
             )
@@ -608,7 +611,12 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
               other forward window's resolution
             - ``hadron_correlation_{name}_reference_ac`` and ``_reference_bc``: Re(Q_A Q_C*) and Re(Q_B Q_C*)
         Q_A and Q_B are the negative- and positive-eta windows, Q_C the midrapidity subevent.
-        Events without a defined reference (no Qn entry, empty window) are skipped for these observables.
+        Four-particle cumulant observables (e.g. v2_four_particle_cumulants_alice), against the midrapidity
+        reference Q_n, Q_2n and multiplicity M (see :mod:`cumulant`):
+            - ``hadron_correlation_{name}[_holes]``: [pT, Re(u_n Q_n*), quadruplet sum of <4'>] per hadron
+            - ``hadron_correlation_{name}_reference_{two,two_weight,four,four_weight}``: the event's RFP sums
+            - ``hadron_correlation_{name}_reference_multiplicity``: M, which sets the POI combination weights
+        Events without a defined reference (no Qn entry, empty window, M < 4) are skipped for these observables.
         """
         assert self.soft_reference is not None
         assert self.hydro_grouping is not None
@@ -659,6 +667,37 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
                     self.observable_dict_event[f"hadron_correlation_{name}{suffix}_eta_neg"] = [
                         [float(x), float(t)] for x, t in zip(pt[selected][negative], terms[negative], strict=True)
                     ]
+
+        self.fill_cumulant_observables(row, group, kinematics)
+
+    def fill_cumulant_observables(
+        self,
+        row: int,
+        group: int,
+        kinematics: dict[str, tuple[npt.NDArray[np.float64], ...]],
+    ) -> None:
+        """Fill the four-particle cumulant observables of one event (see fill_scalar_product_observables)."""
+        assert self.soft_reference is not None
+        for name, cumulant_settings in self.cumulant_settings.items():
+            if not self.measure_observable_for_current_event(self.hadron_correlation_observables, observable_name=name):
+                continue
+            flow = self.soft_reference.reference_flow(name, row)
+            if flow is None:
+                continue
+            q_n, q_2n, multiplicity = flow
+            prefix = f"hadron_correlation_{name}"
+            for key, value in cumulant.reference_correlators(q_n, q_2n, multiplicity).items():
+                self.observable_dict_event[f"{prefix}_reference_{key}"] = float(value)
+            self.observable_dict_event[f"{prefix}_reference_multiplicity"] = multiplicity
+            self.observable_dict_event[soft_reference.JACKKNIFE_GROUP_COLUMN] = group
+            for suffix, (pt, eta, phi, pid) in kinematics.items():
+                selected = soft_reference.select_particles(pt, eta, pid, cumulant_settings)
+                if not np.any(selected):
+                    continue
+                two, four = cumulant.particle_terms(phi[selected], q_n, q_2n, multiplicity, cumulant_settings.harmonic)
+                self.observable_dict_event[f"{prefix}{suffix}"] = [
+                    [float(x), float(a), float(b)] for x, a, b in zip(pt[selected], two, four, strict=True)
+                ]
 
     # ---------------------------------------------------------------
     # Fill jet observables

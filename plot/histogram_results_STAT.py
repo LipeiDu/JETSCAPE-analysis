@@ -17,7 +17,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 import ROOT  # pyright: ignore [reportMissingImports]
 import yaml
-from jetscape_analysis.analysis.utils import scalar_product, soft_reference
+from jetscape_analysis.analysis.utils import cumulant, scalar_product, soft_reference
 from jetscape_analysis.base import common_base, helpers
 # Aliased to avoid clashing with the `observable` loop variable used pervasively in this file.
 from jetscape_analysis.data_curation import observable as observable_module
@@ -607,6 +607,17 @@ class HistogramResults(common_base.CommonBase):
                 if self.is_AA and centrality not in self.observable_centrality_list:
                     self.observable_centrality_list.append(centrality)
 
+                # v_n{4}: four-particle cumulants against the midrapidity soft reference (AA only)
+                if soft_reference.is_cumulant_observable(observable):
+                    if not self.is_AA:
+                        continue
+                    bins = self.plot_utils.bins_from_config(
+                        block, self.sqrts, observable_type, observable, centrality, centrality_index, is_AA=self.is_AA
+                    )
+                    if bins.any():
+                        self.histogram_cumulant(observable_type, observable, bins=bins, centrality=centrality)
+                    continue
+
                 # v_n ATLAS and CMS
                 if plot_results_STAT_utils.is_flow_observable(observable) and (
                     "atlas" in observable or "cms" in observable
@@ -625,20 +636,23 @@ class HistogramResults(common_base.CommonBase):
                             column_name=f"{observable_type}_{observable}_holes", bins=bins, centrality=centrality
                         )
                         if soft_reference.uses_qn_reference(observable, block):
-                            # Three-subevent observables (e.g. v2_sp_cms) also have eta < 0 numerators and the
-                            # A-C and B-C reference products; histogram_* skip columns that are absent.
-                            for suffix in ("_eta_neg", "_holes_eta_neg"):
-                                self.histogram_observable(
-                                    column_name=f"{observable_type}_{observable}{suffix}",
-                                    bins=bins,
-                                    centrality=centrality,
-                                )
-                            for suffix in ("", "_ac", "_bc"):
-                                self.histogram_sp_reference(
-                                    column_name=f"{observable_type}_{observable}_reference{suffix}",
-                                    centrality=centrality,
-                                )
-                            self.histogram_sp_jackknife(observable_type, observable, bins=bins, centrality=centrality)
+                            self.histogram_qn_reference_columns(observable_type, observable, bins, centrality)
+
+    def histogram_qn_reference_columns(self, observable_type: str, observable: str, bins, centrality: list[int]) -> None:
+        """Reference, eta < 0 and jackknife histograms of an observable with a forward Qn reference.
+
+        Three-subevent observables (e.g. v2_sp_cms) also have eta < 0 numerators and the A-C and B-C reference
+        products; histogram_* skip columns that are absent.
+        """
+        for suffix in ("_eta_neg", "_holes_eta_neg"):
+            self.histogram_observable(
+                column_name=f"{observable_type}_{observable}{suffix}", bins=bins, centrality=centrality
+            )
+        for suffix in ("", "_ac", "_bc"):
+            self.histogram_sp_reference(
+                column_name=f"{observable_type}_{observable}_reference{suffix}", centrality=centrality
+            )
+        self.histogram_sp_jackknife(observable_type, observable, bins=bins, centrality=centrality)
 
     # -------------------------------------------------------------------------------------------
     # Soft reference of a scalar-product observable: Re(Q_A Q_B*), one value per soft sample.
@@ -735,6 +749,97 @@ class HistogramResults(common_base.CommonBase):
                     h_denom.Fill(value[0], y, self.weights[i])
             self.output_list.append(h)
             self.output_list.append(h_denom)
+
+    # -------------------------------------------------------------------------------------------
+    # Four-particle cumulant v_n{4}(pT) (see jetscape_analysis.analysis.utils.cumulant). Raw additive
+    # accumulators, never scaled, all TH1D/TH2D (the combination weights reach M^4):
+    #   h_<obs>[_holes]_<cent>                sum of w * Re(u_n Q_n*) per pT bin      (<2'> numerator)
+    #   h_<obs>[_holes]_denom_<cent>          sum of w * M                            (<2'> weight)
+    #   h_<obs>[_holes]_four_<cent>           sum of w * quadruplet sum               (<4'> numerator)
+    #   h_<obs>[_holes]_four_denom_<cent>     sum of w * M(M-1)(M-2)                  (<4'> weight)
+    #   h_<obs>_reference_<cent>              [two, two_weight, four, four_weight] summed over events
+    #                                         (not weighted by the event weight, as for the scalar product)
+    #   ..._jackknife_<cent>                  the same per hydro jackknife group (y axis)
+    # -------------------------------------------------------------------------------------------
+    def histogram_cumulant(self, observable_type: str, observable: str, bins, centrality: list[int]) -> None:
+        prefix = f"{observable_type}_{observable}"
+        reference_columns = [f"{prefix}_reference_{key}" for key in cumulant.REFERENCE_KEYS]
+        multiplicity_column = f"{prefix}_reference_multiplicity"
+        if any(c not in self.observables_df.columns for c in [*reference_columns, multiplicity_column]):
+            return
+        reference = np.column_stack(
+            [pd.to_numeric(self.observables_df[c], errors="coerce").to_numpy(dtype=np.float64) for c in reference_columns]
+        )
+        multiplicity = pd.to_numeric(self.observables_df[multiplicity_column], errors="coerce").to_numpy(dtype=np.float64)
+        accepted = [
+            i
+            for i in range(len(reference))
+            if np.all(np.isfinite(reference[i])) and self.centrality_accepted(centrality, event_index=i)
+        ]
+        if not accepted:
+            return
+        group_column = soft_reference.JACKKNIFE_GROUP_COLUMN
+        groups = None
+        if group_column in self.observables_df.columns:
+            groups = pd.to_numeric(self.observables_df[group_column], errors="coerce").to_numpy(dtype=np.float64)
+            if not np.all(np.isfinite(groups[accepted])):
+                groups = None
+
+        self._histogram_cumulant_reference(prefix, reference, accepted, groups, centrality)
+        for suffix in ("", "_holes"):
+            self._histogram_cumulant_particles(f"{prefix}{suffix}", multiplicity, accepted, groups, bins, centrality)
+
+    def _histogram_cumulant_reference(self, prefix, reference, accepted, groups, centrality) -> None:
+        n_groups = scalar_product.N_JACKKNIFE_GROUPS
+        hname = f"h_{prefix}_reference_{centrality}"
+        h = ROOT.TH1D(hname, hname, 4, 0, 4)
+        for j, value in enumerate(reference[accepted].sum(axis=0), start=1):
+            h.SetBinContent(j, float(value))
+        h.SetEntries(len(accepted))
+        self.output_list.append(h)
+        if groups is not None:
+            per_group = np.zeros((n_groups, 4))
+            np.add.at(per_group, groups[accepted].astype(int), reference[accepted])
+            hname = f"h_{prefix}_reference_jackknife_{centrality}"
+            h = ROOT.TH2D(hname, hname, 4, 0, 4, n_groups, 0, n_groups)
+            for g in range(n_groups):
+                for j in range(4):
+                    h.SetBinContent(j + 1, g + 1, float(per_group[g, j]))
+            h.SetEntries(len(accepted))
+            self.output_list.append(h)
+
+    def _histogram_cumulant_particles(self, column_name, multiplicity, accepted, groups, bins, centrality) -> None:
+        if column_name not in self.observables_df.columns:
+            return
+        n_groups = scalar_product.N_JACKKNIFE_GROUPS
+        names = ("", "_denom", "_four", "_four_denom")
+        col = self.observables_df[column_name]
+        hists = {}
+        for name in names:
+            hname = f"h_{column_name}{name}_{centrality}"
+            hists[name] = ROOT.TH1D(hname, hname, len(bins) - 1, bins)
+            hists[name].Sumw2()
+            if groups is not None:
+                hname = f"h_{column_name}{name}_jackknife_{centrality}"
+                hists[f"{name}_jackknife"] = ROOT.TH2D(hname, hname, len(bins) - 1, bins, n_groups, 0, n_groups)
+        for i in accepted:
+            values = col.iloc[i]
+            if not isinstance(values, (list, np.ndarray)) or len(values) == 0:
+                continue
+            weight_two, weight_four = cumulant.particle_weights(multiplicity[i])
+            w = self.weights[i]
+            for value in values:
+                fills = {
+                    "": w * value[1],
+                    "_denom": w * weight_two,
+                    "_four": w * value[2],
+                    "_four_denom": w * weight_four,
+                }
+                for name, amount in fills.items():
+                    hists[name].Fill(value[0], amount)
+                    if groups is not None:
+                        hists[f"{name}_jackknife"].Fill(value[0], groups[i] + 0.5, amount)
+        self.output_list.extend(hists.values())
 
     # -------------------------------------------------------------------------------------------
     # Histogram hadron correlation observables
