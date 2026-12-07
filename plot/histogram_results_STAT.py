@@ -624,7 +624,7 @@ class HistogramResults(common_base.CommonBase):
                         self.histogram_observable(
                             column_name=f"{observable_type}_{observable}_holes", bins=bins, centrality=centrality
                         )
-                        if "_sp_" in observable:
+                        if soft_reference.uses_qn_reference(observable, block):
                             # Three-subevent observables (e.g. v2_sp_cms) also have eta < 0 numerators and the
                             # A-C and B-C reference products; histogram_* skip columns that are absent.
                             for suffix in ("_eta_neg", "_holes_eta_neg"):

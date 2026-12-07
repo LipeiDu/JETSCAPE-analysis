@@ -42,8 +42,30 @@ def qn_vector_path(hadron_path: Path | str) -> Path:
     return hadron_path.with_name(QN_VECTOR_LABEL.join(hadron_path.name.rsplit(HADRONS_LABEL, 1)))
 
 
-# Scalar-product observables are named v<n>_sp_<experiment>; the name sets the harmonic n.
-_SP_NAME = re.compile(r"v(\d+)_sp_")
+# Flow observables against a forward soft reference: v<n>_sp_<experiment> (scalar product) and
+# v<n>_ep_<experiment> (event plane, Q normalized to unit length). The name sets the harmonic n.
+_QN_FLOW_NAME = re.compile(r"v(\d+)_(sp|ep)_")
+# Event-plane observables take the plane from the Qn reference ("qn", default) or from the event header
+# ("header": only meaningful for precomputed, aligned hydro, where the header angle is the plane).
+EVENT_PLANE_SOURCES = ("qn", "header")
+
+
+def event_plane_source(name: str, block: Mapping[str, Any]) -> str:
+    """'qn' or 'header' for an event-plane observable."""
+    source = block.get("event_plane", "qn")
+    if source not in EVENT_PLANE_SOURCES:
+        msg = f"{name}: unknown event_plane {source!r}, expected one of {EVENT_PLANE_SOURCES}"
+        raise ValueError(msg)
+    return str(source)
+
+
+def uses_qn_reference(name: str, block: Mapping[str, Any]) -> bool:
+    """True for v<n>_sp_ observables and v<n>_ep_ observables whose plane comes from the Qn reference."""
+    match = _QN_FLOW_NAME.match(name)
+    if match is None:
+        return False
+    return match.group(2) == "sp" or event_plane_source(name, block) == "qn"
+
 
 # Per-event column holding the hydro jackknife group of events used by scalar-product observables.
 JACKKNIFE_GROUP_COLUMN = "hydro_jackknife_group"
@@ -102,19 +124,53 @@ class SPSettings:
     tracker_eta: float | None = None
 
     @classmethod
+    def header_event_plane(cls, name: str, block: Mapping[str, Any]) -> SPSettings:
+        """Particle cuts and harmonic of an event-plane observable measured against the event-header angle.
+
+        The reference fields are unused there; window is (0, 0).
+        """
+        match = _QN_FLOW_NAME.match(name)
+        if match is None or match.group(2) != "ep" or event_plane_source(name, block) != "header":
+            msg = f"{name} is not an event-plane observable with event_plane: header"
+            raise ValueError(msg)
+        pt = block["pt"]
+        return cls(
+            name=name,
+            pt=(float(pt[0]), float(pt[1])),
+            eta_max=float(block["associated_hadron"]["eta"]),
+            window=(0.0, 0.0),
+            harmonic=int(match.group(1)),
+            normalization="unit",
+        )
+
+    @classmethod
     def from_config(cls, name: str, block: Mapping[str, Any]) -> SPSettings:
-        """Settings from an observable's config block. The harmonic comes from the name, e.g. 3 for v3_sp_atlas."""
-        match = _SP_NAME.match(name)
-        if match is None:
-            msg = f"{name} is not a scalar-product observable name (v<n>_sp_<experiment>)"
+        """Settings from an observable's config block. The harmonic comes from the name, e.g. 3 for v3_sp_atlas.
+
+        Event-plane observables (v<n>_ep_) use the unit normalization; they must not set reference_normalization.
+        """
+        match = _QN_FLOW_NAME.match(name)
+        if match is None or not uses_qn_reference(name, block):
+            msg = f"{name} is not a flow observable with a Qn reference (v<n>_sp_<exp>, or v<n>_ep_<exp> with event_plane qn)"
             raise ValueError(msg)
         if "harmonic" in block:
             msg = f"{name}: the harmonic comes from the observable name; remove the 'harmonic' key"
             raise ValueError(msg)
-        normalization = block.get("reference_normalization", "none")
-        if normalization not in ("count", "none"):
-            msg = f"{name}: unknown reference_normalization {normalization!r}"
-            raise ValueError(msg)
+        normalization: scalar_product.Normalization
+        if match.group(2) == "ep":
+            if "reference_normalization" in block:
+                msg = f"{name}: event-plane observables normalize Q to unit length; remove reference_normalization"
+                raise ValueError(msg)
+            normalization = "unit"
+        else:
+            if "event_plane" in block:
+                msg = f"{name}: event_plane applies to v<n>_ep_ observables only"
+                raise ValueError(msg)
+            configured = block.get("reference_normalization", "none")
+            if configured not in ("count", "none"):
+                msg = f"{name}: unknown reference_normalization {configured!r}"
+                raise ValueError(msg)
+            normalization = "count" if configured == "count" else "none"
         pt = block["pt"]
         window = block["trigger_hadron"]["eta"]
         tracker = block.get("tracker_subevent")
@@ -132,15 +188,22 @@ class SPSettings:
 
 def is_scalar_product_observable(name: str) -> bool:
     """Scalar-product observables with a forward soft reference, e.g. ``v2_sp_atlas`` or ``v3_sp_atlas``."""
-    return _SP_NAME.match(name) is not None
+    match = _QN_FLOW_NAME.match(name)
+    return match is not None and match.group(2) == "sp"
+
+
+def is_event_plane_observable(name: str) -> bool:
+    """Event-plane flow observables, e.g. ``v2_ep_atlas``, whatever the source of the plane."""
+    match = _QN_FLOW_NAME.match(name)
+    return match is not None and match.group(2) == "ep"
 
 
 def sp_observables(hadron_correlation_config: Mapping[str, Any]) -> dict[str, SPSettings]:
-    """Settings of the enabled scalar-product observables in the hadron_correlation config block."""
+    """Settings of the enabled observables with a Qn reference (scalar product, and event plane from Qn)."""
     return {
         name: SPSettings.from_config(name, block)
         for name, block in hadron_correlation_config.items()
-        if is_scalar_product_observable(name) and block.get("enabled", True)
+        if isinstance(block, Mapping) and block.get("enabled", True) and uses_qn_reference(name, block)
     }
 
 

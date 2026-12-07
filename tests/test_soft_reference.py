@@ -46,17 +46,27 @@ def test_settings_from_config() -> None:
         "v3_sp_atlas": {**_ATLAS, "reference_normalization": "count"},
         "v4_sp_atlas": _ATLAS,
         "v2_sp_cms": {**_ATLAS, "enabled": False},
-        "v2_ep_atlas": {"enabled": True},
+        "v2_ep_atlas": _ATLAS,
+        "v2_ep_cms": {"enabled": True, "event_plane": "header"},
     }
     settings = soft_reference.sp_observables(config)
-    assert sorted(settings) == ["v2_sp_atlas", "v3_sp_atlas", "v4_sp_atlas"]
+    assert sorted(settings) == ["v2_ep_atlas", "v2_sp_atlas", "v3_sp_atlas", "v4_sp_atlas"]
+    assert (settings["v2_ep_atlas"].harmonic, settings["v2_ep_atlas"].normalization) == (2, "unit")
+    with pytest.raises(ValueError, match="unit length"):
+        soft_reference.SPSettings.from_config("v2_ep_atlas", {**_ATLAS, "reference_normalization": "none"})
+    with pytest.raises(ValueError, match="event_plane applies"):
+        soft_reference.SPSettings.from_config("v2_sp_atlas", {**_ATLAS, "event_plane": "qn"})
+    with pytest.raises(ValueError, match="unknown event_plane"):
+        soft_reference.sp_observables({"v2_ep_atlas": {**_ATLAS, "event_plane": "truth"}})
+    assert soft_reference.is_event_plane_observable("v2_ep_atlas")
+    assert not soft_reference.uses_qn_reference("v2_ep_atlas", {"event_plane": "header"})
     v2 = settings["v2_sp_atlas"]
     assert (v2.pt, v2.eta_max, v2.window, v2.harmonic, v2.normalization) == ((5.0, 60.0), 2.5, (3.2, 4.9), 2, "none")
     assert (settings["v3_sp_atlas"].harmonic, settings["v3_sp_atlas"].normalization) == (3, "count")
     assert settings["v4_sp_atlas"].harmonic == 4
     with pytest.raises(ValueError, match="comes from the observable name"):
         soft_reference.SPSettings.from_config("v3_sp_atlas", {**_ATLAS, "harmonic": 3})
-    with pytest.raises(ValueError, match="not a scalar-product observable"):
+    with pytest.raises(ValueError, match="not a flow observable with a Qn reference"):
         soft_reference.SPSettings.from_config("vn_sp_atlas", _ATLAS)
     assert soft_reference.is_scalar_product_observable("v12_sp_alice")
     assert not soft_reference.is_scalar_product_observable("v2_ep_atlas")

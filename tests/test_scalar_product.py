@@ -115,7 +115,7 @@ def test_particle_terms_use_opposite_side() -> None:
     np.testing.assert_allclose(terms, [0.1, 0.0], atol=1e-15)
 
 
-@pytest.mark.parametrize("normalization", ["count", "none"])
+@pytest.mark.parametrize("normalization", ["count", "none", "unit"])
 def test_toy_recovers_v2(normalization: sp.Normalization) -> None:
     v2_hard = 0.05
     soft, hard = _toy(seed=1, n_events=3000, v2_ref=0.08, v2_hard=v2_hard)
@@ -128,7 +128,7 @@ def test_toy_recovers_v2(normalization: sp.Normalization) -> None:
         assert result.reference == pytest.approx(0.08**2, rel=0.1)
 
 
-@pytest.mark.parametrize("normalization", ["count", "none"])
+@pytest.mark.parametrize("normalization", ["count", "none", "unit"])
 def test_split_and_merge_equals_single_pass(normalization: sp.Normalization) -> None:
     soft, hard = _toy(seed=2, n_events=200, v2_ref=0.08, v2_hard=0.05)
     full = _accumulate(soft, hard, normalization, slice(None))
@@ -141,7 +141,7 @@ def test_split_and_merge_equals_single_pass(normalization: sp.Normalization) -> 
     np.testing.assert_allclose(a.error, b.error, rtol=1e-12)
 
 
-@pytest.mark.parametrize("normalization", ["count", "none"])
+@pytest.mark.parametrize("normalization", ["count", "none", "unit"])
 def test_oversampling_cancels(normalization: sp.Normalization) -> None:
     soft, hard = _toy(seed=3, n_events=100, v2_ref=0.08, v2_hard=0.05)
     k = 3
@@ -445,3 +445,15 @@ def test_three_subevent_jackknife_matches_brute_force() -> None:
     holes = (0.1 * per_group["num"], 0.1 * per_group["neg"], 0.1 * per_group["yld"])
     with_holes = sp.jackknife_three_subevent(per_group["num"], per_group["neg"], per_group["yld"], refs, holes)
     np.testing.assert_allclose(with_holes.value, result.value, rtol=1e-12)
+
+
+def test_unit_normalization_gives_event_plane_directions() -> None:
+    soft, _ = _toy(seed=3, n_events=5, v2_ref=0.1, v2_hard=0.0, oversampling=2)
+    masks = sp.window_masks(ETA_EDGES, WINDOW)
+    unit = sp.reference_vectors(soft["count"], soft["q_cos"], soft["q_sin"], soft["oversampling"], masks, 2, "unit")
+    raw = sp.reference_vectors(soft["count"], soft["q_cos"], soft["q_sin"], soft["oversampling"], masks, 2, "none")
+    np.testing.assert_allclose(np.abs(unit.q_a), 1.0)
+    np.testing.assert_allclose(np.abs(unit.q_b), 1.0)
+    np.testing.assert_allclose(np.angle(unit.q_a), np.angle(raw.q_a))
+    # Re(Q_A Q_B*) of unit vectors is cos n(Psi_A - Psi_B)
+    np.testing.assert_allclose(unit.product(), np.cos(np.angle(raw.q_a) - np.angle(raw.q_b)))

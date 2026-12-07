@@ -795,6 +795,7 @@ class PlotResults(common_base.CommonBase):
                 "v3_sp_atlas",
                 "v4_sp_atlas",
                 "v2_sp_cms",
+                "v2_ep_atlas",
                 "dihadron_star",
             ]
         else:
@@ -1549,12 +1550,14 @@ class PlotResults(common_base.CommonBase):
         particles = (num, num_var, yld, yld_var)
         holes = None if num_holes is None else (num_holes, num_holes_var, yld_holes, yld_holes_var)
 
+        # With a Qn reference (scalar product; event plane from Qn, where Q has unit length) the ratio is formed
+        # against the reference; otherwise (event plane from the header angle) v_n = <cos n(phi - Psi)>.
         results = {}
-        if "_sp_" in observable:
-            h_reference = self.input_file.Get(f"{prefix}_reference_{centrality}")
-            if not h_reference:
-                logger.warning(f"Missing soft reference for {observable} {centrality}")
-                return
+        h_reference = self.input_file.Get(f"{prefix}_reference_{centrality}")
+        if "_sp_" in observable and not h_reference:
+            logger.warning(f"Missing soft reference for {observable} {centrality}")
+            return
+        if h_reference:
             reference = [h_reference.GetBinContent(i) for i in (1, 2, 3)]
             groups = self.sp_jackknife_accumulators(prefix, centrality)
             if self.input_file.Get(f"{prefix}_reference_ac_{centrality}"):

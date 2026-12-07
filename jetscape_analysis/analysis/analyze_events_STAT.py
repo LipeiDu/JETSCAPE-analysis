@@ -78,12 +78,34 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
         # Initialize config file
         self.initialize_user_config()
         self.initialize_soft_reference()
+        self.initialize_header_event_plane()
 
         logger.info(self)
 
     # ---------------------------------------------------------------
     # Load the soft reference (Qn-vector sidecar) for scalar-product observables
     # ---------------------------------------------------------------
+    def initialize_header_event_plane(self) -> None:
+        """Event-plane observables measured against the event-header angle (``event_plane: header``).
+
+        The header angle is the plane only for precomputed, aligned hydro; real-time hydro writes 0.
+        """
+        self.header_ep_observables: dict[str, soft_reference.SPSettings] = {}
+        for name, block in self.hadron_correlation_observables.items():
+            if not (
+                soft_reference.is_event_plane_observable(name)
+                and block.get("enabled", True)
+                and soft_reference.event_plane_source(name, block) == "header"
+            ):
+                continue
+            self.header_ep_observables[name] = soft_reference.SPSettings.header_event_plane(name, block)
+        if self.header_ep_observables and getattr(self, "soft_sector_execution_type", None) == "real_time_hydro":
+            msg = (
+                f"{sorted(self.header_ep_observables)} use the event-header angle (event_plane: header), "
+                "which real-time hydro does not set; use event_plane: qn instead."
+            )
+            raise ValueError(msg)
+
     def initialize_soft_reference(self) -> None:
         self.sp_settings: dict[str, soft_reference.SPSettings] = {}
         self.soft_reference: soft_reference.SoftReferenceTable | None = None
@@ -549,44 +571,23 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
         Returns:
             None
         """
-        # NOTE: For identified particles, we store holes of the identified species
-        suffix = ""
-        if status == "-":
-            suffix = "_holes"
-
-        # Loop through hadrons
-        for particle in fj_particles:
-            # Define some basic hadron info
-            pid = pid_hadrons[np.abs(particle.user_index()) - 1]
-            pt = particle.pt()
-            eta = particle.eta()
-            CosineDPhi = np.cos(2.0 * (particle.phi() - event_plane_angle))
-
-            # ATLAS v2 event-plane
-            # Charged hadrons (e-, mu-, pi+, K+, p+, Sigma+, Sigma-, Xi-, Omega-)
-            if self.measure_observable_for_current_event(
-                self.hadron_correlation_observables, observable_name="v2_ep_atlas"
-            ):
-                pt_min, pt_max = self.hadron_correlation_observables["v2_ep_atlas"]["hadron"]["pt"]
-                if (
-                    pt_min < pt < pt_max
-                    and abs(eta) < self.hadron_correlation_observables["v2_ep_atlas"]["hadron"]["eta"]
-                    and abs(pid) in [11, 13, 211, 321, 2212, 3222, 3112, 3312, 3334]
-                ):
-                    self.observable_dict_event[f"hadron_correlation_v2_ep_atlas{suffix}"].append([pt, CosineDPhi])
-
-            # CMS v2 event-plane (doesn't seem to actually be measured, so leaving disabled)
-            # Charged hadrons (e-, mu-, pi+, K+, p+, Sigma+, Sigma-, Xi-, Omega-)
-            if self.measure_observable_for_current_event(
-                self.hadron_correlation_observables, observable_name="v2_ep_cms"
-            ):
-                pt_min, pt_max = self.hadron_correlation_observables["v2_ep_cms"]["hadron"]["pt"]
-                if (
-                    pt_min < pt < pt_max
-                    and abs(eta) < self.hadron_correlation_observables["v2_ep_cms"]["hadron"]["eta"]
-                    and abs(pid) in [11, 13, 211, 321, 2212, 3222, 3112, 3312, 3334]
-                ):
-                    self.observable_dict_event[f"hadron_correlation_v2_ep_cms{suffix}"].append([pt, CosineDPhi])
+        # Event-plane observables against the header angle (event_plane: header). Observables whose plane
+        # comes from the Qn reference are filled by fill_scalar_product_observables instead.
+        if not self.header_ep_observables:
+            return
+        suffix = "_holes" if status == "-" else ""
+        pt = np.array([p.pt() for p in fj_particles], dtype=np.float64)
+        eta = np.array([p.eta() for p in fj_particles], dtype=np.float64)
+        phi = np.array([p.phi() for p in fj_particles], dtype=np.float64)
+        pid = np.array([pid_hadrons[np.abs(p.user_index()) - 1] for p in fj_particles], dtype=np.int64)
+        for name, settings in self.header_ep_observables.items():
+            if not self.measure_observable_for_current_event(self.hadron_correlation_observables, observable_name=name):
+                continue
+            selected = soft_reference.select_particles(pt, eta, pid, settings)
+            cosine = np.cos(settings.harmonic * (phi[selected] - event_plane_angle))
+            self.observable_dict_event[f"hadron_correlation_{name}{suffix}"].extend(
+                [float(x), float(c)] for x, c in zip(pt[selected], cosine, strict=True)
+            )
 
     def fill_scalar_product_observables(
         self,

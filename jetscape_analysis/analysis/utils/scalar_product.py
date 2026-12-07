@@ -16,7 +16,10 @@ and sin(n phi) over all oversampled soft particles. Two normalizations are suppo
 - ``"count"``: Q = sum exp(i n phi) / M, with M the number of particles in the window (normalized flow vector).
 - ``"none"``: Q = sum exp(i n phi) / k, with k the number of oversampled iSS events.
 
-In both, the oversampling cancels, so samples with different k can be merged.
+- ``"unit"``: Q / |Q|, the event-plane direction exp(i n Psi). With it the same formulas give the subevent
+  event-plane method, v_n{EP} = <cos n(phi - Psi_opp)> / sqrt(<cos n(Psi_A - Psi_B)>) (ATLAS EPJC 78 (2018) 997).
+
+In all three, the oversampling cancels, so samples with different k can be merged.
 
 The default is ``"none"``, the count-weighted analog of ATLAS Eq. (5) (EPJC 78 (2018) 997, Sec. 4.2), where the
 forward-calorimeter flow vector is a tower-ET-weighted sum divided by the fixed number of towers.
@@ -47,7 +50,7 @@ import attrs
 import numpy as np
 import numpy.typing as npt
 
-Normalization = Literal["count", "none"]
+Normalization = Literal["count", "none", "unit"]
 _EDGE_TOLERANCE = 1e-6
 N_JACKKNIFE_GROUPS = 20
 
@@ -117,7 +120,7 @@ def reference_vectors(
     Returns:
         Reference vectors. Events with an empty window are invalid.
     """
-    if normalization not in ("count", "none"):
+    if normalization not in ("count", "none", "unit"):
         msg = f"Unknown normalization {normalization!r}"
         raise ValueError(msg)
     count = np.asarray(count, dtype=np.float64)
@@ -127,7 +130,11 @@ def reference_vectors(
     vectors = [q[:, mask].sum(axis=1) for mask in masks]
     multiplicities = [count[:, mask].sum(axis=1) for mask in masks]
     valid = (multiplicities[0] > 0) & (multiplicities[1] > 0) & (k > 0)
-    if normalization == "count":
+    if normalization == "unit":
+        magnitudes = [np.abs(v) for v in vectors]
+        valid = valid & (magnitudes[0] > 0) & (magnitudes[1] > 0)
+        denominators = [np.where(valid, m, 1.0) for m in magnitudes]
+    elif normalization == "count":
         denominators = [np.where(valid, m, 1.0) for m in multiplicities]
     else:
         denominators = [np.where(valid, k, 1.0)] * 2
@@ -165,7 +172,7 @@ def tracker_vectors(
 
     Same normalizations as :func:`reference_vectors`. Returns Q_C and whether the subevent is non-empty.
     """
-    if normalization not in ("count", "none"):
+    if normalization not in ("count", "none", "unit"):
         msg = f"Unknown normalization {normalization!r}"
         raise ValueError(msg)
     w = np.asarray(weights, dtype=np.float64)
@@ -177,7 +184,11 @@ def tracker_vectors(
     multiplicity = (np.asarray(count, dtype=np.float64) * w).sum(axis=1)
     k = np.asarray(oversampling, dtype=np.float64)
     valid = (multiplicity > 0) & (k > 0)
-    denominator = multiplicity if normalization == "count" else k
+    if normalization == "unit":
+        valid = valid & (np.abs(q_c) > 0)
+        denominator = np.abs(q_c)
+    else:
+        denominator = multiplicity if normalization == "count" else k
     return (q_c / np.where(valid, denominator, 1.0)).astype(np.complex128), valid
 
 
