@@ -46,6 +46,7 @@ import pandas as pd
 import yaml
 
 from jetscape_analysis.analysis import analyze_events_base_STAT
+from jetscape_analysis.analysis.utils import scalar_product, soft_reference
 from jetscape_analysis.base import helpers
 from jetscape_analysis.data_curation import observable
 
@@ -76,8 +77,48 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
         super().__init__(config_file=config_file, input_file=input_file, output_dir=output_dir, **kwargs)
         # Initialize config file
         self.initialize_user_config()
+        self.initialize_soft_reference()
 
         logger.info(self)
+
+    # ---------------------------------------------------------------
+    # Load the soft reference (Qn-vector sidecar) for scalar-product observables
+    # ---------------------------------------------------------------
+    def initialize_soft_reference(self) -> None:
+        self.sp_settings: dict[str, soft_reference.SPSettings] = {}
+        self.soft_reference: soft_reference.SoftReferenceTable | None = None
+        self.sp_event_counts = {"used": 0, "missing": 0, "centrality_mismatch": 0}
+        sp_settings = soft_reference.sp_observables(self.hadron_correlation_observables)
+        if not sp_settings:
+            return
+        if not self.is_AA:
+            logger.info("Scalar-product observables need a soft reference, which only AA has; skipping them.")
+            return
+        try:
+            qn_path = soft_reference.qn_vector_path(self.input_file_hadrons)
+        except ValueError as e:
+            logger.warning(f"{e}; skipping scalar-product observables.")
+            return
+        if not qn_path.exists():
+            logger.warning(f"Qn-vector sidecar {qn_path} not found; skipping scalar-product observables.")
+            return
+        self.soft_reference = soft_reference.load_soft_reference(qn_path, sp_settings)
+        self.sp_settings = sp_settings
+        logger.info(
+            f"Loaded soft reference for {sorted(sp_settings)} from {qn_path} "
+            f"({len(self.soft_reference.event_ids)} events)"
+        )
+
+    def analyze_jetscape_events(self) -> None:
+        super().analyze_jetscape_events()
+        if self.sp_settings:
+            counts = self.sp_event_counts
+            logger.info(f"Scalar-product soft reference: {counts}")
+            if counts["missing"] or counts["centrality_mismatch"]:
+                logger.warning(
+                    f"{counts['missing']} events had no Qn-vector entry and "
+                    f"{counts['centrality_mismatch']} had a different centrality; they were skipped."
+                )
 
     # ---------------------------------------------------------------
     # Initialize config file into class members
@@ -226,6 +267,10 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
         #       other functions at a later date (after careful consideration whether the pre-filtering
         #       of triggers (as in the e.g. pion case) is actually useful.)
         self.fill_hadron_trigger_hadron_observables(fj_hadrons_positive, pid_hadrons_positive, status="+")
+        if self.sp_settings:
+            self.fill_scalar_product_observables(
+                event, fj_hadrons_positive, pid_hadrons_positive, fj_hadrons_negative, pid_hadrons_negative
+            )
         if self.is_AA:
             self.fill_hadron_correlation_observables(
                 fj_hadrons_negative, pid_hadrons_negative, event_plane_angle, status="-"
@@ -527,6 +572,61 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
                     and abs(pid) in [11, 13, 211, 321, 2212, 3222, 3112, 3312, 3334]
                 ):
                     self.observable_dict_event[f"hadron_correlation_v2_ep_cms{suffix}"].append([pt, CosineDPhi])
+
+    def fill_scalar_product_observables(
+        self,
+        event: pd.Series,
+        fj_hadrons_positive: PseudoJetVector,
+        pid_hadrons_positive: npt.NDArray[np.int32],
+        fj_hadrons_negative: PseudoJetVector,
+        pid_hadrons_negative: npt.NDArray[np.int32],
+    ) -> None:
+        """Fill scalar-product flow observables (e.g. v2_sp_atlas) against the event's soft reference.
+
+        For each observable, per accepted event:
+            - ``hadron_correlation_{name}``: [pT, Re(u_n Q_opp*)] per high-pT charged hadron
+            - ``hadron_correlation_{name}_holes``: the same for holes, with the same reference
+            - ``hadron_correlation_{name}_reference``: Re(Q_A Q_B*), one value per soft sample
+        Events without a defined reference (no Qn entry, empty window) are skipped for these observables.
+        """
+        assert self.soft_reference is not None
+        row = self.soft_reference.row(int(event["event_ID"])) if "event_ID" in event else None
+        if row is None:
+            self.sp_event_counts["missing"] += 1
+            return
+        if "centrality" in event and abs(self.soft_reference.centrality[row] - float(event["centrality"])) > 1e-3:
+            self.sp_event_counts["centrality_mismatch"] += 1
+            return
+        self.sp_event_counts["used"] += 1
+
+        collections = [("", fj_hadrons_positive, pid_hadrons_positive)]
+        if self.is_AA:
+            collections.append(("_holes", fj_hadrons_negative, pid_hadrons_negative))
+        kinematics = {}
+        for suffix, fj_particles, pid_hadrons in collections:
+            kinematics[suffix] = (
+                np.array([p.pt() for p in fj_particles], dtype=np.float64),
+                np.array([p.eta() for p in fj_particles], dtype=np.float64),
+                np.array([p.phi() for p in fj_particles], dtype=np.float64),
+                np.array([pid_hadrons[np.abs(p.user_index()) - 1] for p in fj_particles], dtype=np.int64),
+            )
+
+        for name, settings in self.sp_settings.items():
+            if not self.measure_observable_for_current_event(self.hadron_correlation_observables, observable_name=name):
+                continue
+            reference = self.soft_reference.reference(name, row)
+            if reference is None:
+                continue
+            q_a, q_b = reference
+            self.observable_dict_event[f"hadron_correlation_{name}_reference"] = (q_a * np.conj(q_b)).real
+            for suffix, (pt, eta, phi, pid) in kinematics.items():
+                selected = soft_reference.select_particles(pt, eta, pid, settings)
+                if not np.any(selected):
+                    continue
+                terms = scalar_product.particle_terms(phi[selected], eta[selected], q_a, q_b, settings.harmonic)
+                self.observable_dict_event[f"hadron_correlation_{name}{suffix}"] = [
+                    [float(x), float(t)] for x, t in zip(pt[selected], terms, strict=True)
+                ]
 
     # ---------------------------------------------------------------
     # Fill jet observables

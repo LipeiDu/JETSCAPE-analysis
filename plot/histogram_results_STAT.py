@@ -621,6 +621,37 @@ class HistogramResults(common_base.CommonBase):
                         self.histogram_observable(
                             column_name=f"{observable_type}_{observable}_holes", bins=bins, centrality=centrality
                         )
+                        if "_sp_" in observable:
+                            self.histogram_sp_reference(
+                                column_name=f"{observable_type}_{observable}_reference", centrality=centrality
+                            )
+
+    # -------------------------------------------------------------------------------------------
+    # Soft reference of a scalar-product observable: Re(Q_A Q_B*), one value per soft sample.
+    #
+    # Booked as a 3-bin histogram holding the additive accumulators [sum, sum of squares, count],
+    # so that hadd-merging files gives the global average. The reference is not weighted by the
+    # event (pt-hat) weight, and the plotter reads it raw (no xsec or bin-width scaling).
+    # -------------------------------------------------------------------------------------------
+    def histogram_sp_reference(self, column_name: str, centrality: list[int]) -> None:
+        if column_name not in self.observables_df.keys():  # noqa: SIM118
+            return
+        values = pd.to_numeric(self.observables_df[column_name], errors="coerce").to_numpy(dtype=np.float64)
+        accepted = [
+            i
+            for i in range(len(values))
+            if np.isfinite(values[i]) and self.centrality_accepted(centrality, event_index=i)
+        ]
+        if not accepted:
+            return
+        selected = values[accepted]
+        hname = f"h_{column_name}_{centrality}"
+        h = ROOT.TH1D(hname, hname, 3, 0, 3)
+        h.SetBinContent(1, float(np.sum(selected)))
+        h.SetBinContent(2, float(np.sum(selected**2)))
+        h.SetBinContent(3, float(len(selected)))
+        h.SetEntries(len(selected))
+        self.output_list.append(h)
 
     # -------------------------------------------------------------------------------------------
     # Histogram hadron correlation observables

@@ -142,6 +142,38 @@ class SPResult:
     reference_error: float
 
 
+def weighted_mean(
+    numerator: npt.NDArray[np.float64],
+    numerator_sumw2: npt.NDArray[np.float64],
+    yield_: npt.NDArray[np.float64],
+    yield_sumw2: npt.NDArray[np.float64],
+    numerator_holes: npt.NDArray[np.float64] | None = None,
+    numerator_holes_sumw2: npt.NDArray[np.float64] | None = None,
+    yield_holes: npt.NDArray[np.float64] | None = None,
+    yield_holes_sumw2: npt.NDArray[np.float64] | None = None,
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Per-bin weighted mean (numerator - holes) / (yield - holes) and its first-order variance.
+
+    The variance treats fills as independent and neglects the numerator-yield covariance. Bins with a
+    non-positive yield are NaN. This is also the event-plane v2 of the existing hadron v2 observables.
+    """
+    num = np.asarray(numerator, dtype=np.float64).copy()
+    num_var = np.asarray(numerator_sumw2, dtype=np.float64).copy()
+    yld = np.asarray(yield_, dtype=np.float64).copy()
+    yld_var = np.asarray(yield_sumw2, dtype=np.float64).copy()
+    if numerator_holes is not None:
+        num = num - numerator_holes
+        num_var = num_var + (numerator_holes_sumw2 if numerator_holes_sumw2 is not None else 0.0)
+    if yield_holes is not None:
+        yld = yld - yield_holes
+        yld_var = yld_var + (yield_holes_sumw2 if yield_holes_sumw2 is not None else 0.0)
+    defined = yld > 0
+    safe_yld = np.where(defined, yld, 1.0)
+    mean = num / safe_yld
+    variance = num_var / safe_yld**2 + mean**2 * yld_var / safe_yld**2
+    return np.where(defined, mean, np.nan), np.where(defined, variance, np.nan)
+
+
 def finalize(
     numerator: npt.NDArray[np.float64],
     numerator_sumw2: npt.NDArray[np.float64],
@@ -167,18 +199,17 @@ def finalize(
         v_n{SP} and a first-order uncertainty. It treats events as independent and neglects the
         numerator-yield covariance; resampling hydro backgrounds gives the proper uncertainty.
     """
-    num = np.asarray(numerator, dtype=np.float64).copy()
-    num_var = np.asarray(numerator_sumw2, dtype=np.float64).copy()
-    yld = np.asarray(yield_, dtype=np.float64).copy()
-    yld_var = np.asarray(yield_sumw2, dtype=np.float64).copy()
-    if numerator_holes is not None:
-        num = num - numerator_holes
-        num_var = num_var + (numerator_holes_sumw2 if numerator_holes_sumw2 is not None else 0.0)
-    if yield_holes is not None:
-        yld = yld - yield_holes
-        yld_var = yld_var + (yield_holes_sumw2 if yield_holes_sumw2 is not None else 0.0)
-
-    nan = np.full_like(num, np.nan)
+    mean, mean_var = weighted_mean(
+        numerator,
+        numerator_sumw2,
+        yield_,
+        yield_sumw2,
+        numerator_holes,
+        numerator_holes_sumw2,
+        yield_holes,
+        yield_holes_sumw2,
+    )
+    nan = np.full_like(mean, np.nan)
     if n_reference <= 0:
         return SPResult(value=nan, error=nan.copy(), reference=np.nan, reference_error=np.nan)
     reference = reference_sum / n_reference
@@ -187,12 +218,6 @@ def finalize(
         return SPResult(value=nan, error=nan.copy(), reference=reference, reference_error=np.sqrt(reference_var))
 
     root = np.sqrt(reference)
-    defined = yld > 0
-    safe_yld = np.where(defined, yld, 1.0)
-    mean = num / safe_yld
-    value = np.where(defined, mean / root, np.nan)
-    relative_var = (
-        num_var / safe_yld**2 + mean**2 * yld_var / safe_yld**2 + mean**2 * reference_var / (4 * reference**2)
-    )
-    error = np.where(defined, np.sqrt(relative_var) / root, np.nan)
+    value = mean / root
+    error = np.sqrt(mean_var + mean**2 * reference_var / (4 * reference**2)) / root
     return SPResult(value=value, error=error, reference=reference, reference_error=np.sqrt(reference_var))

@@ -1,0 +1,163 @@
+"""Soft reference for scalar-product flow observables: settings, sidecar loading and particle selection.
+
+The analyzer reads the Qn-vector sidecar (written next to the final state hadrons by
+:mod:`jetscape_analysis.analysis.reader.parse_qn_vector`), joins it to the hadron events on event_ID, and
+uses the per-event reference vectors to fill the scalar-product accumulators. Everything here is plain
+numpy so it can be tested without fastjet.
+
+.. codeauthor:: Lipei Du
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import attrs
+import awkward as ak
+import numpy as np
+import numpy.typing as npt
+
+from jetscape_analysis.analysis.reader import parse_qn_vector
+from jetscape_analysis.analysis.utils import scalar_product
+
+logger = logging.getLogger(__name__)
+
+HADRONS_LABEL = "final_state_hadrons"
+QN_VECTOR_LABEL = "QnVector"
+# Charged hadrons used by the hadron v2 observables (e-, mu-, pi+, K+, p+, Sigma+, Sigma-, Xi-, Omega-)
+CHARGED_HADRON_PIDS = np.array([11, 13, 211, 321, 2212, 3222, 3112, 3312, 3334])
+
+
+def qn_vector_path(hadron_path: Path | str) -> Path:
+    """Sidecar path for a final state hadrons file, e.g. ``..._final_state_hadrons_00.parquet`` ->
+    ``..._QnVector_00.parquet``. Only the last occurrence of the label is replaced."""
+    hadron_path = Path(hadron_path)
+    if HADRONS_LABEL not in hadron_path.name:
+        msg = f"Cannot derive the Qn-vector sidecar from {hadron_path}: no '{HADRONS_LABEL}' in the name"
+        raise ValueError(msg)
+    return hadron_path.with_name(QN_VECTOR_LABEL.join(hadron_path.name.rsplit(HADRONS_LABEL, 1)))
+
+
+@attrs.frozen
+class SPSettings:
+    """Configuration of one scalar-product observable."""
+
+    name: str
+    pt: tuple[float, float]
+    eta_max: float
+    window: tuple[float, float]
+    harmonic: int = 2
+    normalization: scalar_product.Normalization = "none"
+
+    @classmethod
+    def from_config(cls, name: str, block: Mapping[str, Any]) -> SPSettings:
+        normalization = block.get("reference_normalization", "none")
+        if normalization not in ("count", "none"):
+            msg = f"{name}: unknown reference_normalization {normalization!r}"
+            raise ValueError(msg)
+        pt = block["pt"]
+        window = block["trigger_hadron"]["eta"]
+        return cls(
+            name=name,
+            pt=(float(pt[0]), float(pt[1])),
+            eta_max=float(block["associated_hadron"]["eta"]),
+            window=(float(window[0]), float(window[1])),
+            harmonic=int(block.get("harmonic", 2)),
+            normalization=normalization,
+        )
+
+
+def is_scalar_product_observable(name: str) -> bool:
+    """Scalar-product observables with a forward soft reference, e.g. ``v2_sp_atlas``."""
+    return "_sp_" in name and name.startswith("v")
+
+
+def sp_observables(hadron_correlation_config: Mapping[str, Any]) -> dict[str, SPSettings]:
+    """Settings of the enabled scalar-product observables in the hadron_correlation config block."""
+    return {
+        name: SPSettings.from_config(name, block)
+        for name, block in hadron_correlation_config.items()
+        if is_scalar_product_observable(name) and block.get("enabled", True)
+    }
+
+
+def select_particles(
+    pt: npt.NDArray[np.float64], eta: npt.NDArray[np.float64], pid: npt.NDArray[np.int64], settings: SPSettings
+) -> npt.NDArray[np.bool_]:
+    """High-pT charged hadrons inside the observable's pT range and |eta| acceptance."""
+    pt = np.asarray(pt, dtype=np.float64)
+    eta = np.asarray(eta, dtype=np.float64)
+    return (
+        (settings.pt[0] < pt)
+        & (pt < settings.pt[1])
+        & (np.abs(eta) < settings.eta_max)
+        & np.isin(np.abs(np.asarray(pid)), CHARGED_HADRON_PIDS)
+    )
+
+
+def _to_2d(array: ak.Array) -> npt.NDArray[np.float64]:
+    return np.asarray(ak.to_numpy(ak.to_regular(array, axis=-1)), dtype=np.float64)
+
+
+@attrs.frozen
+class SoftReferenceTable:
+    """Per-event reference vectors of the configured observables, indexed by event_ID."""
+
+    event_ids: npt.NDArray[np.int64]
+    centrality: npt.NDArray[np.float64]
+    oversampling: npt.NDArray[np.float64]
+    vectors: dict[str, scalar_product.ReferenceVectors]
+    _row: dict[int, int] = attrs.field(alias="row")
+
+    def row(self, event_id: int) -> int | None:
+        """Row of an event, or None if the sidecar has no such event."""
+        return self._row.get(int(event_id))
+
+    def reference(self, name: str, row: int) -> tuple[complex, complex] | None:
+        """(Q_A, Q_B) of an observable for one event, or None if the reference is undefined."""
+        vectors = self.vectors[name]
+        if not vectors.valid[row]:
+            return None
+        return complex(vectors.q_a[row]), complex(vectors.q_b[row])
+
+
+def load_soft_reference(path: Path | str, observables: Mapping[str, SPSettings]) -> SoftReferenceTable:
+    """Read a Qn-vector sidecar and build the reference vectors of each observable.
+
+    Raises:
+        ValueError: If a window does not fit the stored grid or a harmonic was not stored.
+    """
+    path = Path(path)
+    metadata = parse_qn_vector.read_parquet_metadata(path)
+    grid = parse_qn_vector.QnGrid(**metadata["grid"])
+    n_harmonics = int(metadata["n_harmonics"])
+    arrays = ak.from_parquet(path)
+
+    count = _to_2d(arrays["count"])
+    q_cos = np.asarray(ak.to_numpy(ak.to_regular(ak.to_regular(arrays["q_cos"], axis=2), axis=1)), dtype=np.float64)
+    q_sin = np.asarray(ak.to_numpy(ak.to_regular(ak.to_regular(arrays["q_sin"], axis=2), axis=1)), dtype=np.float64)
+    oversampling = np.asarray(ak.to_numpy(arrays["oversampling"]), dtype=np.float64)
+    event_ids = np.asarray(ak.to_numpy(arrays["event_ID"]), dtype=np.int64)
+
+    vectors = {}
+    for name, settings in observables.items():
+        if settings.harmonic > n_harmonics:
+            msg = f"{name}: harmonic {settings.harmonic} not stored in {path} (n_harmonics = {n_harmonics})"
+            raise ValueError(msg)
+        masks = scalar_product.window_masks(grid.eta_edges(), settings.window)
+        vectors[name] = scalar_product.reference_vectors(
+            count, q_cos, q_sin, oversampling, masks, settings.harmonic, settings.normalization
+        )
+
+    if len(np.unique(event_ids)) != len(event_ids):
+        logger.warning(f"Duplicate event_IDs in {path}; the last occurrence is used")
+    return SoftReferenceTable(
+        event_ids=event_ids,
+        centrality=np.asarray(ak.to_numpy(arrays["centrality"]), dtype=np.float64),
+        oversampling=oversampling,
+        vectors=vectors,
+        row={int(event_id): i for i, event_id in enumerate(event_ids)},
+    )

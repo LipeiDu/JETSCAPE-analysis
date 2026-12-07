@@ -21,6 +21,7 @@ import pandas as pd
 import ROOT  # pyright: ignore [reportMissingImports]
 import uproot
 import yaml
+from jetscape_analysis.analysis.utils import scalar_product
 from jetscape_analysis.base import common_base, helpers
 from jetscape_analysis.data_curation import observable as observable_module
 from plot import plot_results_STAT_utils
@@ -786,6 +787,7 @@ class PlotResults(common_base.CommonBase):
                 "pt_ch_star",
                 "v2_atlas",
                 "v2_cms",
+                "v2_sp_atlas",
                 "dihadron_star",
             ]
         else:
@@ -1408,45 +1410,74 @@ class PlotResults(common_base.CommonBase):
                 logger.warning("integral for self-normalization is 0")
 
     # -------------------------------------------------------------------------------------------
+    # Build hadron v2 from the raw (unscaled) accumulators in the histogram file:
+    #   h_<obs>_<cent>             sum of w * term per pT bin (term = cos n(phi - Psi), or Re(u_n Q_opp*) for SP)
+    #   h_<obs>_denom_<cent>       sum of w per pT bin
+    #   ..._holes_...              the same for holes, subtracted from both
+    #   h_<obs>_reference_<cent>   SP only: [sum, sum of squares, count] of Re(Q_A Q_B*)
+    # The ratio does not depend on the xsec/weight-sum normalization, so the raw histograms are used.
+    # -------------------------------------------------------------------------------------------
+    def construct_v2_histogram(self, observable_type, observable, centrality):
+        prefix = f"h_{observable_type}_{observable}"
+
+        def accumulators(name):
+            h = self.input_file.Get(name)
+            if not h:
+                return None, None
+            bins = range(1, h.GetNbinsX() + 1)
+            return (
+                np.array([h.GetBinContent(i) for i in bins]),
+                np.array([h.GetBinError(i) ** 2 for i in bins]),
+            )
+
+        h_num = self.input_file.Get(f"{prefix}_{centrality}")
+        num, num_var = accumulators(f"{prefix}_{centrality}")
+        yld, yld_var = accumulators(f"{prefix}_denom_{centrality}")
+        if num is None or yld is None:
+            logger.warning(f"Missing v2 accumulators for {observable} {centrality}")
+            return
+        num_holes, num_holes_var = accumulators(f"{prefix}_holes_{centrality}")
+        yld_holes, yld_holes_var = accumulators(f"{prefix}_holes_denom_{centrality}")
+
+        results = {}
+        if "_sp_" in observable:
+            h_reference = self.input_file.Get(f"{prefix}_reference_{centrality}")
+            if not h_reference:
+                logger.warning(f"Missing soft reference for {observable} {centrality}")
+                return
+            reference = [h_reference.GetBinContent(i) for i in (1, 2, 3)]
+            for label, holes in (("", True), ("_unsubtracted", False)):
+                holes_args = (num_holes, num_holes_var, yld_holes, yld_holes_var) if holes else ()
+                sp = scalar_product.finalize(num, num_var, yld, yld_var, *reference, *holes_args)
+                results[label] = (sp.value, sp.error)
+            logger.info(f"{observable} {centrality}: <Re(Q_A Q_B*)> = {sp.reference:.6g} +- {sp.reference_error:.3g}")
+        else:
+            for label, holes in (("", True), ("_unsubtracted", False)):
+                holes_args = (num_holes, num_holes_var, yld_holes, yld_holes_var) if holes else ()
+                mean, variance = scalar_product.weighted_mean(num, num_var, yld, yld_var, *holes_args)
+                results[label] = (mean, np.sqrt(variance))
+
+        for label, (values, errors) in results.items():
+            h = h_num.Clone(f"jetscape_distribution{label}_{observable_type}_{observable}_{centrality}")
+            h.Reset()
+            for i, (value, error) in enumerate(zip(values, errors, strict=True), start=1):
+                # Undefined bins (no yield or no reference) are left empty.
+                if np.isfinite(value):
+                    h.SetBinContent(i, value)
+                    h.SetBinError(i, error)
+            self.observable_settings[f"jetscape_distribution{label}"] = h
+
+    # -------------------------------------------------------------------------------------------
     # Perform any additional manipulations on scaled histograms
     # -------------------------------------------------------------------------------------------
     def post_process_histogram(
         self, observable_type, observable, block, centrality, centrality_index: int, collection_label=""
     ):
         if "v2" in observable and self.is_AA:
-            # hadron v2
+            # hadron v2: event plane (<cos n(phi - Psi)>) or scalar product against the soft reference
             h = self.observable_settings[f"jetscape_distribution{collection_label}"]
             if h:
-                h_num_name = f"h_{observable_type}_{observable}_{centrality}"
-                h_num_name_holes = f"h_{observable_type}_{observable}_holes_{centrality}"
-                h_denom_name = f"h_{observable_type}_{observable}_denom_{centrality}"
-                h_denom_name_holes = f"h_{observable_type}_{observable}_holes_denom_{centrality}"
-
-                self.observable_settings["jetscape_distribution"] = self.input_file.Get(h_num_name).Clone()
-                self.observable_settings["jetscape_distribution_unsubtracted"] = self.input_file.Get(h_num_name).Clone()
-
-                for i in range(0, self.input_file.Get(h_num_name).GetNbinsX()):  # noqa: PIE808
-                    h_num_i = self.input_file.Get(h_num_name).GetBinContent(i)
-                    h_num_holes_i = self.input_file.Get(h_num_name_holes).GetBinContent(i)
-                    h_denom_i = self.input_file.Get(h_denom_name).GetBinContent(i)
-                    h_denom_holes_i = self.input_file.Get(h_denom_name_holes).GetBinContent(i)
-                    if h_denom_i == 0.0:
-                        h_denom_i = -99.0
-                        h_denom_holes_i = 0.0
-                    self.observable_settings["jetscape_distribution"].SetBinContent(
-                        i, (h_num_i - h_num_holes_i) / (h_denom_i - h_denom_holes_i)
-                    )
-                    self.observable_settings["jetscape_distribution_unsubtracted"].SetBinContent(i, h_num_i / h_denom_i)
-
-                self.observable_settings["jetscape_distribution"].Print()
-                self.observable_settings["jetscape_distribution_unsubtracted"].Print()
-
-                self.observable_settings["jetscape_distribution"].SetName(
-                    f"jetscape_distribution_{observable_type}_{observable}_{centrality}"
-                )
-                self.observable_settings["jetscape_distribution_unsubtracted"].SetName(
-                    f"jetscape_distribution_unsubtracted_{observable_type}_{observable}_{centrality}"
-                )
+                self.construct_v2_histogram(observable_type, observable, centrality)
 
         # For the ATLAS rapidity-dependence, we need to divide the histograms by their first bin (|y|<0.3) to form a double ratio
         if observable == "pt_y_atlas":

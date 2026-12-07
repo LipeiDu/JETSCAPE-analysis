@@ -11,7 +11,7 @@ import logging
 import sys
 from pathlib import Path
 
-from jetscape_analysis.analysis.reader import parse_ascii
+from jetscape_analysis.analysis.reader import parse_ascii, parse_qn_vector
 from jetscape_analysis.base import common_base, helpers
 
 logger = logging.getLogger(__name__)
@@ -45,6 +45,29 @@ class SkimAscii(common_base.CommonBase):
             input_filename=self.input_file,
             events_per_chunk=self.events_per_chunk,
             centrality_value_to_inject=self.centrality_value_to_inject,
+        )
+        self.skim_qn_vector()
+
+    def skim_qn_vector(self) -> None:
+        """Write the Qn-vector sidecar if the job also produced a Qn-vector file.
+
+        The JETSCAPE Qn writer sits next to the final state hadrons with ``QnVector`` in place of
+        ``final_state_hadrons`` in the name (e.g. ``..._QnVector.dat``). The sidecar gets the same
+        substitution and the same chunking, so the analyzer can find it from the hadron file name.
+        """
+        label = "final_state_hadrons"
+        if label not in self.input_file.name or label not in Path(self.output_dir).name:
+            return
+        qn_input = self.input_file.with_name("QnVector".join(self.input_file.name.rsplit(label, 1)))
+        if not qn_input.exists():
+            return
+        output_dir = Path(self.output_dir)
+        qn_output = output_dir.with_name("QnVector".join(output_dir.name.rsplit(label, 1)))
+        logger.info(f"Skimming Qn vectors from {qn_input} to {qn_output}")
+        parse_qn_vector.parse_to_parquet(
+            base_output_filename=qn_output,
+            input_filename=qn_input,
+            events_per_chunk=self.events_per_chunk,
         )
 
 
