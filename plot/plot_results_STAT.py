@@ -794,6 +794,7 @@ class PlotResults(common_base.CommonBase):
                 "v2_sp_atlas",
                 "v3_sp_atlas",
                 "v4_sp_atlas",
+                "v2_sp_cms",
                 "dihadron_star",
             ]
         else:
@@ -1447,29 +1448,106 @@ class PlotResults(common_base.CommonBase):
         }
         if all(v is not None for v in holes.values()):
             groups.update(holes)
+        # Three subevents: A-C and B-C reference products, and the eta < 0 numerators (zero if none were filled)
+        reference_ac = read(f"{prefix}_reference_ac_jackknife_{centrality}", n_x=3)
+        reference_bc = read(f"{prefix}_reference_bc_jackknife_{centrality}", n_x=3)
+        if reference_ac is not None and reference_bc is not None:
+            groups.update({"reference_ac": reference_ac, "reference_bc": reference_bc})
+            for key, name in (("num_eta_neg", "_eta_neg"), ("num_holes_eta_neg", "_holes_eta_neg")):
+                values = read(f"{prefix}{name}_jackknife_{centrality}")
+                groups[key] = np.zeros_like(groups["num"]) if values is None else values
         return groups
+
+    def _vn_accumulators(self, name):
+        """Bin contents and squared errors (bins 1..N) of a histogram, or (None, None) if absent."""
+        h = self.input_file.Get(name)
+        if not h:
+            return None, None
+        bins = range(1, h.GetNbinsX() + 1)
+        return np.array([h.GetBinContent(i) for i in bins]), np.array([h.GetBinError(i) ** 2 for i in bins])
+
+    @staticmethod
+    def _jackknife_error(observable, label, centrality, sp, jk):
+        """Jackknife error where defined, else the first-order error, with a log line."""
+        defined = np.isfinite(jk.error)
+        n_fallback = int(np.sum(np.isfinite(sp.value) & ~defined))
+        fallback = f"; first-order errors in {n_fallback} bins" if n_fallback else ""
+        logger.info(f"{observable}{label} {centrality}: jackknife over {jk.n_groups} hydro groups{fallback}")
+        return np.where(defined, jk.error, sp.error)
+
+    def _sp_two_subevent(self, observable, centrality, particles, holes, reference, groups):
+        """v_n{SP} = <Re(u_n Q_opp*)> / sqrt(<Re(Q_A Q_B*)>) (ATLAS), with and without hole subtraction."""
+        results = {}
+        for label, subtract in (("", True), ("_unsubtracted", False)):
+            holes_args = holes if subtract and holes is not None else ()
+            sp = scalar_product.finalize(*particles, *reference, *holes_args)
+            error = sp.error
+            if groups is None:
+                logger.warning(f"{observable} {centrality}: no hydro jackknife groups; first-order errors")
+            else:
+                jk_holes = (groups["num_holes"], groups["yld_holes"]) if subtract and "num_holes" in groups else ()
+                jk = scalar_product.jackknife(groups["num"], groups["yld"], groups["reference"], *jk_holes)
+                error = self._jackknife_error(observable, label, centrality, sp, jk)
+            results[label] = (sp.value, error)
+        logger.info(f"{observable} {centrality}: <Re(Q_A Q_B*)> = {sp.reference:.6g} +- {sp.reference_error:.3g}")
+        return results
+
+    def _sp_three_subevent(self, prefix, observable, centrality, particles, holes, reference, groups):
+        """Three-subevent v_n{SP} (CMS): particles at eta < 0 use the other forward window's resolution."""
+        num, num_var, yld, yld_var = particles
+        zeros = np.zeros_like(num)
+
+        def or_zeros(name):
+            values, variances = self._vn_accumulators(name)
+            return (zeros, zeros) if values is None else (values, variances)
+
+        neg, neg_var = or_zeros(f"{prefix}_eta_neg_{centrality}")
+        holes_neg, holes_neg_var = or_zeros(f"{prefix}_holes_eta_neg_{centrality}")
+        references = (
+            reference[0],
+            self.input_file.Get(f"{prefix}_reference_ac_{centrality}").GetBinContent(1),
+            self.input_file.Get(f"{prefix}_reference_bc_{centrality}").GetBinContent(1),
+            reference[2],
+        )
+        results = {}
+        for label, subtract in (("", True), ("_unsubtracted", False)):
+            holes_args = None
+            if subtract and holes is not None:
+                holes_args = (holes[0], holes[1], holes_neg, holes_neg_var, holes[2], holes[3])
+            sp = scalar_product.finalize_three_subevent(
+                num, num_var, neg, neg_var, yld, yld_var, references, holes_args
+            )
+            error = sp.error
+            if groups is None or "reference_ac" not in groups:
+                logger.warning(f"{observable} {centrality}: no hydro jackknife groups; first-order errors")
+            else:
+                jk_holes = None
+                if subtract and "num_holes" in groups:
+                    jk_holes = (groups["num_holes"], groups["num_holes_eta_neg"], groups["yld_holes"])
+                jk = scalar_product.jackknife_three_subevent(
+                    groups["num"],
+                    groups["num_eta_neg"],
+                    groups["yld"],
+                    (groups["reference"], groups["reference_ac"], groups["reference_bc"]),
+                    jk_holes,
+                )
+                error = self._jackknife_error(observable, label, centrality, sp, jk)
+            results[label] = (sp.value, error)
+        logger.info(f"{observable} {centrality}: three-subevent mean resolution^2 = {sp.reference:.6g}")
+        return results
 
     def construct_vn_histogram(self, observable_type, observable, centrality):
         prefix = f"h_{observable_type}_{observable}"
-
-        def accumulators(name):
-            h = self.input_file.Get(name)
-            if not h:
-                return None, None
-            bins = range(1, h.GetNbinsX() + 1)
-            return (
-                np.array([h.GetBinContent(i) for i in bins]),
-                np.array([h.GetBinError(i) ** 2 for i in bins]),
-            )
-
         h_num = self.input_file.Get(f"{prefix}_{centrality}")
-        num, num_var = accumulators(f"{prefix}_{centrality}")
-        yld, yld_var = accumulators(f"{prefix}_denom_{centrality}")
+        num, num_var = self._vn_accumulators(f"{prefix}_{centrality}")
+        yld, yld_var = self._vn_accumulators(f"{prefix}_denom_{centrality}")
         if num is None or yld is None:
             logger.warning(f"Missing v_n accumulators for {observable} {centrality}")
             return
-        num_holes, num_holes_var = accumulators(f"{prefix}_holes_{centrality}")
-        yld_holes, yld_holes_var = accumulators(f"{prefix}_holes_denom_{centrality}")
+        num_holes, num_holes_var = self._vn_accumulators(f"{prefix}_holes_{centrality}")
+        yld_holes, yld_holes_var = self._vn_accumulators(f"{prefix}_holes_denom_{centrality}")
+        particles = (num, num_var, yld, yld_var)
+        holes = None if num_holes is None else (num_holes, num_holes_var, yld_holes, yld_holes_var)
 
         results = {}
         if "_sp_" in observable:
@@ -1479,28 +1557,14 @@ class PlotResults(common_base.CommonBase):
                 return
             reference = [h_reference.GetBinContent(i) for i in (1, 2, 3)]
             groups = self.sp_jackknife_accumulators(prefix, centrality)
-            for label, holes in (("", True), ("_unsubtracted", False)):
-                holes_args = (num_holes, num_holes_var, yld_holes, yld_holes_var) if holes else ()
-                sp = scalar_product.finalize(num, num_var, yld, yld_var, *reference, *holes_args)
-                error = sp.error
-                if groups is None:
-                    logger.warning(f"{observable} {centrality}: no hydro jackknife groups; first-order errors")
-                else:
-                    jk_holes = (groups["num_holes"], groups["yld_holes"]) if holes and "num_holes" in groups else ()
-                    jk = scalar_product.jackknife(groups["num"], groups["yld"], groups["reference"], *jk_holes)
-                    defined = np.isfinite(jk.error)
-                    error = np.where(defined, jk.error, sp.error)
-                    n_fallback = int(np.sum(np.isfinite(sp.value) & ~defined))
-                    fallback = f"; first-order errors in {n_fallback} bins" if n_fallback else ""
-                    logger.info(
-                        f"{observable}{label} {centrality}: jackknife over {jk.n_groups} hydro groups{fallback}"
-                    )
-                results[label] = (sp.value, error)
-            logger.info(f"{observable} {centrality}: <Re(Q_A Q_B*)> = {sp.reference:.6g} +- {sp.reference_error:.3g}")
+            if self.input_file.Get(f"{prefix}_reference_ac_{centrality}"):
+                results = self._sp_three_subevent(prefix, observable, centrality, particles, holes, reference, groups)
+            else:
+                results = self._sp_two_subevent(observable, centrality, particles, holes, reference, groups)
         else:
-            for label, holes in (("", True), ("_unsubtracted", False)):
-                holes_args = (num_holes, num_holes_var, yld_holes, yld_holes_var) if holes else ()
-                mean, variance = scalar_product.weighted_mean(num, num_var, yld, yld_var, *holes_args)
+            for label, subtract in (("", True), ("_unsubtracted", False)):
+                holes_args = holes if subtract and holes is not None else ()
+                mean, variance = scalar_product.weighted_mean(*particles, *holes_args)
                 results[label] = (mean, np.sqrt(variance))
 
         for label, (values, errors) in results.items():

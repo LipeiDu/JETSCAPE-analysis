@@ -602,6 +602,11 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
             - ``hadron_correlation_{name}``: [pT, Re(u_n Q_opp*)] per high-pT charged hadron
             - ``hadron_correlation_{name}_holes``: the same for holes, with the same reference
             - ``hadron_correlation_{name}_reference``: Re(Q_A Q_B*), one value per soft sample
+        With a three-subevent reference (``tracker_subevent`` in the config, e.g. v2_sp_cms), also:
+            - ``hadron_correlation_{name}[_holes]_eta_neg``: the particle terms of eta < 0 only, which use the
+              other forward window's resolution
+            - ``hadron_correlation_{name}_reference_ac`` and ``_reference_bc``: Re(Q_A Q_C*) and Re(Q_B Q_C*)
+        Q_A and Q_B are the negative- and positive-eta windows, Q_C the midrapidity subevent.
         Events without a defined reference (no Qn entry, empty window) are skipped for these observables.
         """
         assert self.soft_reference is not None
@@ -634,8 +639,11 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
             reference = self.soft_reference.reference(name, row)
             if reference is None:
                 continue
-            q_a, q_b = reference
+            q_a, q_b, q_c = reference
             self.observable_dict_event[f"hadron_correlation_{name}_reference"] = (q_a * np.conj(q_b)).real
+            if q_c is not None:
+                self.observable_dict_event[f"hadron_correlation_{name}_reference_ac"] = (q_a * np.conj(q_c)).real
+                self.observable_dict_event[f"hadron_correlation_{name}_reference_bc"] = (q_b * np.conj(q_c)).real
             self.observable_dict_event[soft_reference.JACKKNIFE_GROUP_COLUMN] = group
             for suffix, (pt, eta, phi, pid) in kinematics.items():
                 selected = soft_reference.select_particles(pt, eta, pid, settings)
@@ -645,6 +653,11 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
                 self.observable_dict_event[f"hadron_correlation_{name}{suffix}"] = [
                     [float(x), float(t)] for x, t in zip(pt[selected], terms, strict=True)
                 ]
+                negative = eta[selected] < 0
+                if q_c is not None and np.any(negative):
+                    self.observable_dict_event[f"hadron_correlation_{name}{suffix}_eta_neg"] = [
+                        [float(x), float(t)] for x, t in zip(pt[selected][negative], terms[negative], strict=True)
+                    ]
 
     # ---------------------------------------------------------------
     # Fill jet observables

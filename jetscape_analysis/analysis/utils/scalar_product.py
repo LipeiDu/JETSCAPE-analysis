@@ -21,6 +21,14 @@ In both, the oversampling cancels, so samples with different k can be merged.
 The default is ``"none"``, the count-weighted analog of ATLAS Eq. (5) (EPJC 78 (2018) 997, Sec. 4.2), where the
 forward-calorimeter flow vector is a tower-ET-weighted sum divided by the fixed number of towers.
 
+Three-subevent reference (CMS, PLB 776 (2018) 195, Eq. 1): with A the forward window opposite the particle,
+B the same-side forward window and C a midrapidity subevent,
+
+    v_n{SP} = <Re(u_n Q_A*)> / sqrt(<Re(Q_A Q_B*)> <Re(Q_A Q_C*)> / <Re(Q_B Q_C*)>).
+
+Particles at eta >= 0 use A = the negative-eta window, those at eta < 0 the positive one, so each side has its
+own resolution (:func:`three_subevent_resolutions`). C may cover cells partially (:func:`cell_weights`).
+
 Uncertainties: events that share a hydro background are correlated, so the statistical uncertainty is a
 delete-one-group jackknife over hydros. Each hydro goes to one of ``N_JACKKNIFE_GROUPS`` fixed groups
 (:func:`jackknife_group`), the accumulators are also filled per group, and :func:`jackknife` forms the
@@ -32,6 +40,7 @@ delete-one-group estimates after aggregation. Per-group accumulators stay additi
 from __future__ import annotations
 
 import zlib
+from collections.abc import Callable
 from typing import Literal
 
 import attrs
@@ -78,6 +87,8 @@ class ReferenceVectors:
     q_a: npt.NDArray[np.complex128]
     q_b: npt.NDArray[np.complex128]
     valid: npt.NDArray[np.bool_]
+    # Midrapidity subevent of a three-subevent reference, if any (see :func:`tracker_vectors`).
+    q_c: npt.NDArray[np.complex128] | None = None
 
     def product(self) -> npt.NDArray[np.float64]:
         """Re(Q_A Q_B*) per event (NaN for invalid events)."""
@@ -121,6 +132,53 @@ def reference_vectors(
     else:
         denominators = [np.where(valid, k, 1.0)] * 2
     return ReferenceVectors(q_a=vectors[0] / denominators[0], q_b=vectors[1] / denominators[1], valid=valid)
+
+
+def cell_weights(eta_edges: npt.NDArray[np.float64], eta_max: float) -> npt.NDArray[np.float64]:
+    """Fraction of each eta cell inside |eta| < eta_max.
+
+    Cells fully inside count 1, cells cut by the window edge count the covered fraction (e.g. 0.5 for
+    |eta| < 0.75 on a 0.1-wide grid), which reproduces the window on average for a flat dN/deta.
+    """
+    if eta_max <= 0:
+        msg = f"eta_max must be positive, got {eta_max}"
+        raise ValueError(msg)
+    edges = np.asarray(eta_edges, dtype=np.float64)
+    low, high = np.maximum(edges[:-1], -eta_max), np.minimum(edges[1:], eta_max)
+    weights: npt.NDArray[np.float64] = np.clip(high - low, 0.0, None) / (edges[1:] - edges[:-1])
+    # Snap rounding residue at cell edges (e.g. eta_max = 0.8 on a grid built from -5.2 in 0.1 steps).
+    weights[weights < _EDGE_TOLERANCE] = 0.0
+    weights[weights > 1.0 - _EDGE_TOLERANCE] = 1.0
+    return weights
+
+
+def tracker_vectors(
+    count: npt.NDArray[np.float64],
+    q_cos: npt.NDArray[np.float64],
+    q_sin: npt.NDArray[np.float64],
+    oversampling: npt.NDArray[np.float64],
+    weights: npt.NDArray[np.float64],
+    harmonic: int,
+    normalization: Normalization = "none",
+) -> tuple[npt.NDArray[np.complex128], npt.NDArray[np.bool_]]:
+    """Midrapidity subevent Q_C per event, from cells weighted by :func:`cell_weights`.
+
+    Same normalizations as :func:`reference_vectors`. Returns Q_C and whether the subevent is non-empty.
+    """
+    if normalization not in ("count", "none"):
+        msg = f"Unknown normalization {normalization!r}"
+        raise ValueError(msg)
+    w = np.asarray(weights, dtype=np.float64)
+    q = (
+        np.asarray(q_cos, dtype=np.float64)[:, harmonic - 1, :]
+        + 1j * np.asarray(q_sin, dtype=np.float64)[:, harmonic - 1, :]
+    )
+    q_c: npt.NDArray[np.complex128] = (q * w).sum(axis=1).astype(np.complex128)
+    multiplicity = (np.asarray(count, dtype=np.float64) * w).sum(axis=1)
+    k = np.asarray(oversampling, dtype=np.float64)
+    valid = (multiplicity > 0) & (k > 0)
+    denominator = multiplicity if normalization == "count" else k
+    return (q_c / np.where(valid, denominator, 1.0)).astype(np.complex128), valid
 
 
 def particle_terms(
@@ -276,6 +334,110 @@ class JackknifeResult:
     n_groups: int
 
 
+def three_subevent_resolutions(
+    ab: npt.NDArray[np.float64] | float, ac: npt.NDArray[np.float64] | float, bc: npt.NDArray[np.float64] | float
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Squared resolutions of the two forward windows from mean products (a: negative eta, b: positive eta).
+
+    Returns (R_pos, R_neg): R_pos = <ab><ac>/<bc> for particles at eta >= 0 (A = a), and
+    R_neg = <ab><bc>/<ac> for particles at eta < 0 (A = b). NaN where not positive.
+    """
+    ab, ac, bc = (np.asarray(x, dtype=np.float64) for x in (ab, ac, bc))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r_pos = ab * ac / bc
+        r_neg = ab * bc / ac
+    return np.where(r_pos > 0, r_pos, np.nan), np.where(r_neg > 0, r_neg, np.nan)
+
+
+def _ratio_three_subevent(
+    numerator: npt.NDArray[np.float64],
+    numerator_neg: npt.NDArray[np.float64],
+    yield_: npt.NDArray[np.float64],
+    ab_sum: npt.NDArray[np.float64] | float,
+    ac_sum: npt.NDArray[np.float64] | float,
+    bc_sum: npt.NDArray[np.float64] | float,
+    n_reference: npt.NDArray[np.float64] | float,
+) -> npt.NDArray[np.float64]:
+    """[(numerator - numerator_neg) / sqrt(R_pos) + numerator_neg / sqrt(R_neg)] / yield. Broadcasts over groups."""
+    yield_ = np.asarray(yield_, dtype=np.float64)
+    n = np.asarray(n_reference, dtype=np.float64)
+    safe_n = np.where(n > 0, n, 1.0)
+    r_pos, r_neg = three_subevent_resolutions(
+        np.asarray(ab_sum) / safe_n, np.asarray(ac_sum) / safe_n, np.asarray(bc_sum) / safe_n
+    )
+    r_pos = np.where(n > 0, r_pos, np.nan)[..., np.newaxis]
+    r_neg = np.where(n > 0, r_neg, np.nan)[..., np.newaxis]
+    numerator = np.asarray(numerator, dtype=np.float64)
+    numerator_neg = np.asarray(numerator_neg, dtype=np.float64)
+    with np.errstate(invalid="ignore"):
+        value = ((numerator - numerator_neg) / np.sqrt(r_pos) + numerator_neg / np.sqrt(r_neg)) / np.where(
+            yield_ > 0, yield_, 1.0
+        )
+    return np.where(yield_ > 0, value, np.nan)
+
+
+def finalize_three_subevent(
+    numerator: npt.NDArray[np.float64],
+    numerator_sumw2: npt.NDArray[np.float64],
+    numerator_neg: npt.NDArray[np.float64],
+    numerator_neg_sumw2: npt.NDArray[np.float64],
+    yield_: npt.NDArray[np.float64],
+    yield_sumw2: npt.NDArray[np.float64],
+    references: tuple[float, float, float, float],
+    holes: tuple[npt.NDArray[np.float64], ...] | None = None,
+) -> SPResult:
+    """Three-subevent v_n{SP} from summed accumulators.
+
+    Args:
+        numerator: Sum of w Re(u_n Q_A*) over all particles per pT bin; numerator_neg the same for eta < 0.
+        numerator_sumw2, numerator_neg_sumw2, yield_sumw2: Sums of squared fills.
+        yield_: Sum of w per pT bin.
+        references: (sum Re(Q_a Q_b*), sum Re(Q_a Q_c*), sum Re(Q_b Q_c*), number of soft samples).
+        holes: Optional (numerator, numerator_sumw2, numerator_neg, numerator_neg_sumw2, yield, yield_sumw2)
+            of holes, subtracted from the corresponding particle sums.
+    Returns:
+        v_n{SP} per bin. The first-order error propagates the numerator and yield only, with the resolutions
+        fixed (the hydro jackknife includes the reference). ``reference`` is the mean of R_pos and R_neg.
+    """
+    num, num_var = np.asarray(numerator, dtype=np.float64), np.asarray(numerator_sumw2, dtype=np.float64)
+    neg, neg_var = np.asarray(numerator_neg, dtype=np.float64), np.asarray(numerator_neg_sumw2, dtype=np.float64)
+    yld, yld_var = np.asarray(yield_, dtype=np.float64), np.asarray(yield_sumw2, dtype=np.float64)
+    if holes is not None:
+        h_num, h_num_var, h_neg, h_neg_var, h_yld, h_yld_var = (np.asarray(x, dtype=np.float64) for x in holes)
+        num, num_var = num - h_num, num_var + h_num_var
+        neg, neg_var = neg - h_neg, neg_var + h_neg_var
+        yld, yld_var = yld - h_yld, yld_var + h_yld_var
+    ab_sum, ac_sum, bc_sum, n = references
+    value = _ratio_three_subevent(num, neg, yld, ab_sum, ac_sum, bc_sum, n)
+    if n > 0:
+        r_pos, r_neg = (float(r) for r in three_subevent_resolutions(ab_sum / n, ac_sum / n, bc_sum / n))
+    else:
+        r_pos = r_neg = np.nan
+    safe_yld = np.where(yld > 0, yld, 1.0)
+    variance = ((num_var - neg_var) / r_pos + neg_var / r_neg) / safe_yld**2 + value**2 * yld_var / safe_yld**2
+    error = np.where(np.isfinite(value), np.sqrt(np.clip(variance, 0.0, None)), np.nan)
+    return SPResult(value=value, error=error, reference=0.5 * (r_pos + r_neg), reference_error=np.nan)
+
+
+def _leave_one_out(
+    estimate: Callable[[dict[str, npt.NDArray[np.float64]]], npt.NDArray[np.float64]],
+    groups: dict[str, npt.NDArray[np.float64]],
+    filled: npt.NDArray[np.bool_],
+) -> JackknifeResult:
+    """Delete-one-group jackknife of ``estimate`` over per-group accumulators (leading axis = group)."""
+    value = estimate({k: v.sum(axis=0) for k, v in groups.items()})
+    n_groups = int(np.sum(filled))
+    if n_groups < 2:
+        return JackknifeResult(value=value, error=np.full_like(value, np.nan), n_groups=n_groups)
+    kept = {k: v[filled] for k, v in groups.items()}
+    leave_out = estimate({k: v.sum(axis=0) - v for k, v in kept.items()})
+    with np.errstate(invalid="ignore"):
+        spread = np.sum((leave_out - leave_out.mean(axis=0)) ** 2, axis=0)
+    error = np.sqrt((n_groups - 1) / n_groups * spread)
+    error = np.where(np.all(np.isfinite(leave_out), axis=0), error, np.nan)
+    return JackknifeResult(value=value, error=error, n_groups=n_groups)
+
+
 def jackknife(
     numerator: npt.NDArray[np.float64],
     yield_: npt.NDArray[np.float64],
@@ -305,18 +467,42 @@ def jackknife(
     if num.ndim != 2 or yld.shape != num.shape or ref.shape != (num.shape[0], 3):
         msg = f"Inconsistent jackknife shapes: numerator {num.shape}, yield {yld.shape}, reference {ref.shape}"
         raise ValueError(msg)
-
-    value = _ratio(num.sum(axis=0), yld.sum(axis=0), ref[:, 0].sum(), ref[:, 2].sum())
-    filled = ref[:, 2] > 0
-    n_groups = int(np.sum(filled))
-    if n_groups < 2:
-        return JackknifeResult(value=value, error=np.full_like(value, np.nan), n_groups=n_groups)
-    num, yld, ref = num[filled], yld[filled], ref[filled]
-    leave_out = _ratio(
-        num.sum(axis=0) - num, yld.sum(axis=0) - yld, ref[:, 0].sum() - ref[:, 0], ref[:, 2].sum() - ref[:, 2]
+    return _leave_one_out(
+        lambda t: _ratio(t["num"], t["yld"], t["ref_sum"], t["ref_n"]),
+        {"num": num, "yld": yld, "ref_sum": ref[:, 0], "ref_n": ref[:, 2]},
+        ref[:, 2] > 0,
     )
-    with np.errstate(invalid="ignore"):
-        spread = np.sum((leave_out - leave_out.mean(axis=0)) ** 2, axis=0)
-    error = np.sqrt((n_groups - 1) / n_groups * spread)
-    error = np.where(np.all(np.isfinite(leave_out), axis=0), error, np.nan)
-    return JackknifeResult(value=value, error=error, n_groups=n_groups)
+
+
+def jackknife_three_subevent(
+    numerator: npt.NDArray[np.float64],
+    numerator_neg: npt.NDArray[np.float64],
+    yield_: npt.NDArray[np.float64],
+    references: tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.float64]],
+    holes: tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.float64]] | None = None,
+) -> JackknifeResult:
+    """Jackknife of the three-subevent v_n{SP} over hydro groups.
+
+    Args:
+        numerator, numerator_neg, yield_: Per group and pT bin, shape (n_groups, n_bins), as in
+            :func:`finalize_three_subevent`.
+        references: Per-group [sum, sum of squares, count] of Re(Q_a Q_b*), Re(Q_a Q_c*) and Re(Q_b Q_c*),
+            each of shape (n_groups, 3).
+        holes: Optional per-group (numerator, numerator_neg, yield) of holes.
+    """
+    num, neg, yld = (np.asarray(x, dtype=np.float64) for x in (numerator, numerator_neg, yield_))
+    if holes is not None:
+        num, neg, yld = num - holes[0], neg - holes[1], yld - holes[2]
+    ab, ac, bc = (np.asarray(r, dtype=np.float64) for r in references)
+    if (
+        num.ndim != 2
+        or not (neg.shape == yld.shape == num.shape)
+        or any(r.shape != (num.shape[0], 3) for r in (ab, ac, bc))
+    ):
+        msg = f"Inconsistent jackknife shapes: numerator {num.shape}, references {[r.shape for r in (ab, ac, bc)]}"
+        raise ValueError(msg)
+    return _leave_one_out(
+        lambda t: _ratio_three_subevent(t["num"], t["neg"], t["yld"], t["ab"], t["ac"], t["bc"], t["n"]),
+        {"num": num, "neg": neg, "yld": yld, "ab": ab[:, 0], "ac": ac[:, 0], "bc": bc[:, 0], "n": ab[:, 2]},
+        ab[:, 2] > 0,
+    )

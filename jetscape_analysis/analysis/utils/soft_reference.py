@@ -98,6 +98,8 @@ class SPSettings:
     window: tuple[float, float]
     harmonic: int = 2
     normalization: scalar_product.Normalization = "none"
+    # |eta| < tracker_eta: midrapidity subevent C of a three-subevent reference (CMS); None for two subevents.
+    tracker_eta: float | None = None
 
     @classmethod
     def from_config(cls, name: str, block: Mapping[str, Any]) -> SPSettings:
@@ -115,6 +117,8 @@ class SPSettings:
             raise ValueError(msg)
         pt = block["pt"]
         window = block["trigger_hadron"]["eta"]
+        tracker = block.get("tracker_subevent")
+        tracker_eta = None if tracker is None else float(tracker["eta"])
         return cls(
             name=name,
             pt=(float(pt[0]), float(pt[1])),
@@ -122,6 +126,7 @@ class SPSettings:
             window=(float(window[0]), float(window[1])),
             harmonic=int(match.group(1)),
             normalization=normalization,
+            tracker_eta=tracker_eta,
         )
 
 
@@ -171,12 +176,17 @@ class SoftReferenceTable:
         """Row of an event, or None if the sidecar has no such event."""
         return self._row.get(int(event_id))
 
-    def reference(self, name: str, row: int) -> tuple[complex, complex] | None:
-        """(Q_A, Q_B) of an observable for one event, or None if the reference is undefined."""
+    def reference(self, name: str, row: int) -> tuple[complex, complex, complex | None] | None:
+        """(Q_A, Q_B, Q_C) of an observable for one event, or None if the reference is undefined.
+
+        Q_A and Q_B are the negative- and positive-eta windows; Q_C is the midrapidity subevent of a
+        three-subevent reference, or None for two subevents.
+        """
         vectors = self.vectors[name]
         if not vectors.valid[row]:
             return None
-        return complex(vectors.q_a[row]), complex(vectors.q_b[row])
+        q_c = None if vectors.q_c is None else complex(vectors.q_c[row])
+        return complex(vectors.q_a[row]), complex(vectors.q_b[row]), q_c
 
 
 def load_soft_reference(path: Path | str, observables: Mapping[str, SPSettings]) -> SoftReferenceTable:
@@ -203,9 +213,16 @@ def load_soft_reference(path: Path | str, observables: Mapping[str, SPSettings])
             msg = f"{name}: harmonic {settings.harmonic} not stored in {path} (n_harmonics = {n_harmonics})"
             raise ValueError(msg)
         masks = scalar_product.window_masks(grid.eta_edges(), settings.window)
-        vectors[name] = scalar_product.reference_vectors(
+        reference = scalar_product.reference_vectors(
             count, q_cos, q_sin, oversampling, masks, settings.harmonic, settings.normalization
         )
+        if settings.tracker_eta is not None:
+            weights = scalar_product.cell_weights(grid.eta_edges(), settings.tracker_eta)
+            q_c, valid_c = scalar_product.tracker_vectors(
+                count, q_cos, q_sin, oversampling, weights, settings.harmonic, settings.normalization
+            )
+            reference = attrs.evolve(reference, q_c=q_c, valid=reference.valid & valid_c)
+        vectors[name] = reference
 
     if len(np.unique(event_ids)) != len(event_ids):
         logger.warning(f"Duplicate event_IDs in {path}; the last occurrence is used")

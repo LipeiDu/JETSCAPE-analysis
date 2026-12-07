@@ -334,3 +334,114 @@ def test_jackknife_undefined_cases() -> None:
     assert np.isfinite(partial.error[1])
     with pytest.raises(ValueError, match="shapes"):
         sp.jackknife(num, yld, ref[:2])
+
+
+def test_cell_weights() -> None:
+    weights = sp.cell_weights(ETA_EDGES, 0.75)
+    centers = 0.5 * (ETA_EDGES[:-1] + ETA_EDGES[1:])
+    np.testing.assert_allclose(weights[np.abs(centers) < 0.7], 1.0)
+    np.testing.assert_allclose(weights[(np.abs(centers) > 0.7) & (np.abs(centers) < 0.8)], 0.5)
+    np.testing.assert_allclose(weights[np.abs(centers) > 0.8], 0.0)
+    assert weights.sum() == pytest.approx(15.0)  # 1.5 units of eta / 0.1
+    np.testing.assert_allclose(sp.cell_weights(ETA_EDGES, 0.8), (np.abs(centers) < 0.8).astype(float))
+    with pytest.raises(ValueError, match="positive"):
+        sp.cell_weights(ETA_EDGES, 0.0)
+
+
+def test_tracker_vectors_from_cells() -> None:
+    n_eta = ETA_EDGES.size - 1
+    count = np.zeros((2, n_eta))
+    q_cos = np.zeros((2, N_HARMONICS, n_eta))
+    q_sin = np.zeros((2, N_HARMONICS, n_eta))
+    centers = 0.5 * (ETA_EDGES[:-1] + ETA_EDGES[1:])
+    inner, edge = np.argmin(np.abs(centers - 0.05)), np.argmin(np.abs(centers - 0.75))
+    count[0, [inner, edge]] = [4.0, 2.0]
+    q_cos[0, 1, [inner, edge]] = [2.0, 1.0]
+    q_sin[0, 1, [inner, edge]] = [-1.0, 3.0]
+    weights = sp.cell_weights(ETA_EDGES, 0.75)
+    q_c, valid = sp.tracker_vectors(count, q_cos, q_sin, np.array([2, 2]), weights, HARMONIC, "none")
+    np.testing.assert_array_equal(valid, [True, False])
+    assert q_c[0] == pytest.approx((2.0 - 1j + 0.5 * (1.0 + 3j)) / 2)
+    q_c, _ = sp.tracker_vectors(count, q_cos, q_sin, np.array([2, 2]), weights, HARMONIC, "count")
+    assert q_c[0] == pytest.approx((2.0 - 1j + 0.5 * (1.0 + 3j)) / 5.0)
+
+
+def _three_subevent_toy(seed: int, n_events: int, v2_hard: float) -> dict[str, np.ndarray]:
+    """Per-event accumulators with unequal forward resolutions (window a has 4x the multiplicity of b)."""
+    rng = np.random.default_rng(seed)
+    n_bins = PT_EDGES.size - 1
+    out = {k: np.zeros((n_events, n_bins)) for k in ("num", "neg", "yld", "num2", "neg2", "yld2")}
+    for k in ("ab", "ac", "bc", "two"):
+        out[k] = np.zeros(n_events)
+    v_ref, mult = {"a": 0.10, "b": 0.10, "c": 0.06}, {"a": 2000, "b": 500, "c": 1500}
+    for i in range(n_events):
+        psi = rng.uniform(-np.pi, np.pi)
+        q = {}
+        for name in "abc":
+            m = mult[name]
+            noise = np.sqrt(m / 2) * (rng.standard_normal() + 1j * rng.standard_normal())
+            q[name] = v_ref[name] * m * np.exp(2j * psi) + noise
+        out["ab"][i] = (q["a"] * np.conj(q["b"])).real
+        out["ac"][i] = (q["a"] * np.conj(q["c"])).real
+        out["bc"][i] = (q["b"] * np.conj(q["c"])).real
+        n_hard = 60
+        pt = rng.uniform(5, 40, n_hard)
+        eta = rng.uniform(-1.0, 1.0, n_hard)
+        phi = _sample_phi(rng, n_hard, v2_hard, psi)
+        terms = sp.particle_terms(phi, eta, q["a"], q["b"], HARMONIC)
+        b = np.digitize(pt, PT_EDGES) - 1
+        w = rng.lognormal(0.0, 0.5)
+        np.add.at(out["num"][i], b, w * terms)
+        np.add.at(out["num2"][i], b, (w * terms) ** 2)
+        np.add.at(out["neg"][i], b[eta < 0], w * terms[eta < 0])
+        np.add.at(out["neg2"][i], b[eta < 0], (w * terms[eta < 0]) ** 2)
+        np.add.at(out["yld"][i], b, w)
+        np.add.at(out["yld2"][i], b, w**2)
+    return out
+
+
+def test_three_subevent_recovers_v2_with_unequal_resolutions() -> None:
+    toy = _three_subevent_toy(seed=5, n_events=3000, v2_hard=0.06)
+    t = {k: v.sum(axis=0) for k, v in toy.items()}
+    n = float(len(toy["ab"]))
+    r_pos, r_neg = sp.three_subevent_resolutions(t["ab"] / n, t["ac"] / n, t["bc"] / n)
+    # Expected squared resolutions: (v_a M_a)^2 for the negative window a, (v_b M_b)^2 for b.
+    assert float(r_pos) == pytest.approx((0.10 * 2000) ** 2, rel=0.05)
+    assert float(r_neg) == pytest.approx((0.10 * 500) ** 2, rel=0.05)
+    result = sp.finalize_three_subevent(
+        t["num"], t["num2"], t["neg"], t["neg2"], t["yld"], t["yld2"], (t["ab"], t["ac"], t["bc"], n)
+    )
+    pulls = (result.value - 0.06) / result.error
+    assert np.all(np.abs(pulls) < 4)
+    # The two-subevent reference assumes equal resolutions. Here it divides v_a M_a and v_b M_b terms by
+    # sqrt(v_a M_a v_b M_b) = 100, giving (200 + 50) / 2 / 100 = 1.25 times the true v2 on average.
+    two = sp.finalize(t["num"], t["num2"], t["yld"], t["yld2"], t["ab"], float(np.sum(toy["ab"] ** 2)), n)
+    error_of_mean = np.sqrt(np.sum(result.error**2)) / result.error.size
+    assert np.mean(two.value) == pytest.approx(1.25 * 0.06, abs=3 * error_of_mean)
+    assert np.mean(result.value) == pytest.approx(0.06, abs=3 * error_of_mean)
+
+
+def test_three_subevent_jackknife_matches_brute_force() -> None:
+    toy = _three_subevent_toy(seed=8, n_events=60, v2_hard=0.06)
+    groups = np.arange(60) % 6
+    per_group = {k: np.zeros((6, *v.shape[1:])) for k, v in toy.items()}
+    for k, v in toy.items():
+        np.add.at(per_group[k], groups, v)
+    counts = np.bincount(groups).astype(float)
+    refs = tuple(np.column_stack([per_group[k], np.zeros(6), counts]) for k in ("ab", "ac", "bc"))
+    result = sp.jackknife_three_subevent(per_group["num"], per_group["neg"], per_group["yld"], refs)
+
+    def full(mask: np.ndarray) -> np.ndarray:
+        t = {k: v[mask].sum(axis=0) for k, v in toy.items()}
+        n = mask.sum()
+        r_pos, r_neg = sp.three_subevent_resolutions(t["ab"] / n, t["ac"] / n, t["bc"] / n)
+        return ((t["num"] - t["neg"]) / np.sqrt(r_pos) + t["neg"] / np.sqrt(r_neg)) / t["yld"]
+
+    leave_out = np.array([full(groups != g) for g in range(6)])
+    expected = np.sqrt(5 / 6 * np.sum((leave_out - leave_out.mean(axis=0)) ** 2, axis=0))
+    np.testing.assert_allclose(result.value, full(np.ones(60, dtype=bool)), rtol=1e-12)
+    np.testing.assert_allclose(result.error, expected, rtol=1e-10)
+    # Holes are subtracted from every accumulator.
+    holes = (0.1 * per_group["num"], 0.1 * per_group["neg"], 0.1 * per_group["yld"])
+    with_holes = sp.jackknife_three_subevent(per_group["num"], per_group["neg"], per_group["yld"], refs, holes)
+    np.testing.assert_allclose(with_holes.value, result.value, rtol=1e-12)

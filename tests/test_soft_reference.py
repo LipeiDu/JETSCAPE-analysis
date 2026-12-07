@@ -25,6 +25,14 @@ _ATLAS = {
 }
 
 
+_CMS = {
+    "pt": [5.0, 100.0],
+    "trigger_hadron": {"eta": [3.0, 5.0]},
+    "associated_hadron": {"eta": 1.0},
+    "tracker_subevent": {"eta": 0.75},
+}
+
+
 def test_qn_vector_path() -> None:
     path = Path("/data/jetscape_PbPb_Run0005_5020_0001_final_state_hadrons_00.parquet")
     assert soft_reference.qn_vector_path(path) == Path("/data/jetscape_PbPb_Run0005_5020_0001_QnVector_00.parquet")
@@ -105,8 +113,9 @@ def test_load_soft_reference_matches_particles(tmp_path: Path, normalization: st
         # With "count" normalization the vectors are already divided by the multiplicity.
         multiplicity = np.asarray(expected["events"][str(event_id)]["count"]).sum() / 3
         scale = multiplicity if normalization == "none" else 1.0
+        assert reference[2] is None
         np.testing.assert_allclose(
-            reference, _expected_vectors(expected, event_id, settings, k=3), rtol=1e-5, atol=1e-6 * scale
+            reference[:2], _expected_vectors(expected, event_id, settings, k=3), rtol=1e-5, atol=1e-6 * scale
         )
 
 
@@ -185,3 +194,35 @@ def test_hydro_grouping() -> None:
     whole_run = soft_reference.HydroGrouping(source="run", n_reuse_hydro=None)
     assert {whole_run.group(e, centrality=float(e)) for e in range(1, 50)} == {scalar_product.jackknife_group("run", 0)}
     assert whole_run.centrality_conflicts == 0
+
+
+@pytest.mark.parametrize("normalization", ["none", "count"])
+def test_load_three_subevent_reference(tmp_path: Path, normalization: str) -> None:
+    """The tracker subevent Q_C (|eta| < 0.75, edge cells half-weighted) matches the particle-level cell sums."""
+    sidecar = parse_qn_vector.parse_to_parquet(
+        tmp_path / "x_QnVector.parquet", _here / "qn_oversample3.dat.gz", events_per_chunk=10
+    )
+    block = {**_CMS, "reference_normalization": normalization}
+    settings = soft_reference.SPSettings.from_config("v2_sp_cms", block)
+    assert settings.tracker_eta == 0.75
+    assert settings.window == (3.0, 5.0)
+    table = soft_reference.load_soft_reference(sidecar[0], {"v2_sp_cms": settings})
+    expected = json.loads((_here / "qn_oversample3_expected.json").read_text())
+    weights = scalar_product.cell_weights(np.linspace(-5.2, 5.2, 105), 0.75)
+    for event_id in (1, 4):
+        row = table.row(event_id)
+        assert row is not None
+        reference = table.reference("v2_sp_cms", row)
+        assert reference is not None
+        q_a, q_b, q_c = reference
+        event = expected["events"][str(event_id)]
+        count = np.asarray(event["count"])
+        q = np.asarray(event["q_cos"])[1] + 1j * np.asarray(event["q_sin"])[1]
+        multiplicity = (count * weights).sum()
+        expected_c = (q * weights).sum() / (multiplicity if normalization == "count" else 3)
+        scale = multiplicity / 3 if normalization == "none" else 1.0
+        assert q_c is not None
+        np.testing.assert_allclose(q_c, expected_c, rtol=1e-5, atol=1e-6 * scale)
+        np.testing.assert_allclose(
+            [q_a, q_b], _expected_vectors(expected, event_id, settings, k=3), rtol=1e-5, atol=1e-6 * scale
+        )

@@ -989,6 +989,10 @@ hadron_correlation:
       eta: [3.0, 5.0]
     associated_hadron:
       eta: 1.0
+    # Three-subevent reference (CMS, PLB 776 (2018) 195, Eq. 1): subevent C is |eta| < 0.75 at midrapidity.
+    # Count-weighted from the Qn grid (CMS weights tracks by pT); the 0.7-0.8 cells count half.
+    tracker_subevent:
+      eta: 0.75
 
     # Note: histogram binnings are not provided (i.e. just central values, not bin edges)
     #hepdata: "HEPData-ins1511868-v1-root.root"

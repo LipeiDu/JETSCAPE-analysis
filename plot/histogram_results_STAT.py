@@ -625,9 +625,19 @@ class HistogramResults(common_base.CommonBase):
                             column_name=f"{observable_type}_{observable}_holes", bins=bins, centrality=centrality
                         )
                         if "_sp_" in observable:
-                            self.histogram_sp_reference(
-                                column_name=f"{observable_type}_{observable}_reference", centrality=centrality
-                            )
+                            # Three-subevent observables (e.g. v2_sp_cms) also have eta < 0 numerators and the
+                            # A-C and B-C reference products; histogram_* skip columns that are absent.
+                            for suffix in ("_eta_neg", "_holes_eta_neg"):
+                                self.histogram_observable(
+                                    column_name=f"{observable_type}_{observable}{suffix}",
+                                    bins=bins,
+                                    centrality=centrality,
+                                )
+                            for suffix in ("", "_ac", "_bc"):
+                                self.histogram_sp_reference(
+                                    column_name=f"{observable_type}_{observable}_reference{suffix}",
+                                    centrality=centrality,
+                                )
                             self.histogram_sp_jackknife(observable_type, observable, bins=bins, centrality=centrality)
 
     # -------------------------------------------------------------------------------------------
@@ -662,9 +672,10 @@ class HistogramResults(common_base.CommonBase):
     #
     # The same fills as the numerator, yield and reference histograms, split by the event's hydro
     # jackknife group (y axis, one bin per group). TH2D, additive under hadd and never scaled:
-    #   h_<obs>[_holes]_jackknife_<cent>         sum of w * Re(u_n Q_opp*) per (pT, group)
-    #   h_<obs>[_holes]_denom_jackknife_<cent>   sum of w per (pT, group)
-    #   h_<obs>_reference_jackknife_<cent>       [sum, sum of squares, count] of Re(Q_A Q_B*) per group
+    #   h_<obs>[_holes][_eta_neg]_jackknife_<cent>         sum of w * Re(u_n Q_opp*) per (pT, group)
+    #   h_<obs>[_holes][_eta_neg]_denom_jackknife_<cent>   sum of w per (pT, group)
+    #   h_<obs>_reference[_ac|_bc]_jackknife_<cent>        [sum, sum of squares, count] of the reference
+    #                                                      products per group (_ac, _bc: three subevents)
     # -------------------------------------------------------------------------------------------
     def histogram_sp_jackknife(self, observable_type: str, observable: str, bins, centrality: list[int]) -> None:
         group_column = soft_reference.JACKKNIFE_GROUP_COLUMN
@@ -684,21 +695,28 @@ class HistogramResults(common_base.CommonBase):
         if not accepted:
             return
 
-        reference = np.zeros((n_groups, 3))
-        np.add.at(
-            reference,
-            groups[accepted].astype(int),
-            np.column_stack([references[accepted], references[accepted] ** 2, np.ones(len(accepted))]),
-        )
-        hname = f"h_{reference_column}_jackknife_{centrality}"
-        h = ROOT.TH2D(hname, hname, 3, 0, 3, n_groups, 0, n_groups)
-        for g in range(n_groups):
-            for j in range(3):
-                h.SetBinContent(j + 1, g + 1, float(reference[g, j]))
-        h.SetEntries(len(accepted))
-        self.output_list.append(h)
+        # Reference products: Re(Q_A Q_B*), and for three subevents Re(Q_A Q_C*) and Re(Q_B Q_C*)
+        for suffix in ("", "_ac", "_bc"):
+            column_name = f"{reference_column}{suffix}"
+            if column_name not in self.observables_df.columns:
+                continue
+            values = pd.to_numeric(self.observables_df[column_name], errors="coerce").to_numpy(dtype=np.float64)
+            selected = values[accepted]
+            reference = np.zeros((n_groups, 3))
+            np.add.at(
+                reference,
+                groups[accepted].astype(int),
+                np.column_stack([selected, selected**2, np.ones(len(accepted))]),
+            )
+            hname = f"h_{column_name}_jackknife_{centrality}"
+            h = ROOT.TH2D(hname, hname, 3, 0, 3, n_groups, 0, n_groups)
+            for g in range(n_groups):
+                for j in range(3):
+                    h.SetBinContent(j + 1, g + 1, float(reference[g, j]))
+            h.SetEntries(len(accepted))
+            self.output_list.append(h)
 
-        for suffix in ("", "_holes"):
+        for suffix in ("", "_holes", "_eta_neg", "_holes_eta_neg"):
             column_name = f"{observable_type}_{observable}{suffix}"
             if column_name not in self.observables_df.columns:
                 continue
