@@ -250,8 +250,8 @@ class PlotResults(common_base.CommonBase):
                 if "hepdata" not in block and "custom_data" not in block and "data" not in block:
                     continue
 
-                # for hadron v2
-                if "v2" in observable:
+                # for hadron v_n
+                if plot_results_STAT_utils.is_flow_observable(observable):
                     self.init_observable(observable_type, observable, block, centrality, centrality_index)
                     # Histogram observable
                     self.plot_observable(observable_type, observable, centrality)
@@ -651,7 +651,11 @@ class PlotResults(common_base.CommonBase):
                 )
             else:
                 self.observable_settings["ratio"] = None
-        if "v2" in observable and self.is_AA and self.observable_settings["jetscape_distribution"]:
+        if (
+            plot_results_STAT_utils.is_flow_observable(observable)
+            and self.is_AA
+            and self.observable_settings["jetscape_distribution"]
+        ):
             self.observable_settings["ratio"] = self.plot_utils.divide_histogram_by_tgraph(
                 self.observable_settings["jetscape_distribution"], self.observable_settings["data_distribution"]
             )
@@ -720,8 +724,8 @@ class PlotResults(common_base.CommonBase):
         # R_AA stays absolute (this only rescales a display clone in plot_distribution_and_ratio).
         self.area_normalize = block.get("area_normalize", False)
 
-        # for v2
-        if "v2" in observable:
+        # for v_n
+        if plot_results_STAT_utils.is_flow_observable(observable):
             self.y_ratio_min = -0.5
             self.y_ratio_max = 1.99
 
@@ -788,6 +792,8 @@ class PlotResults(common_base.CommonBase):
                 "v2_atlas",
                 "v2_cms",
                 "v2_sp_atlas",
+                "v3_sp_atlas",
+                "v4_sp_atlas",
                 "dihadron_star",
             ]
         else:
@@ -1177,8 +1183,8 @@ class PlotResults(common_base.CommonBase):
         if not h:
             return
 
-        # (0) No scaling is needed for hadron v2 and jet v2
-        if "v2" in observable:
+        # (0) No scaling is needed for hadron v_n and jet v2
+        if plot_results_STAT_utils.is_flow_observable(observable):
             return
 
         # (0b) Semi-inclusive recoil (hadron_trigger_chjet) Delta_recoil observables (IAA_pt_alice,
@@ -1410,7 +1416,7 @@ class PlotResults(common_base.CommonBase):
                 logger.warning("integral for self-normalization is 0")
 
     # -------------------------------------------------------------------------------------------
-    # Build hadron v2 from the raw (unscaled) accumulators in the histogram file:
+    # Build hadron v_n from the raw (unscaled) accumulators in the histogram file:
     #   h_<obs>_<cent>             sum of w * term per pT bin (term = cos n(phi - Psi), or Re(u_n Q_opp*) for SP)
     #   h_<obs>_denom_<cent>       sum of w per pT bin
     #   ..._holes_...              the same for holes, subtracted from both
@@ -1443,7 +1449,7 @@ class PlotResults(common_base.CommonBase):
             groups.update(holes)
         return groups
 
-    def construct_v2_histogram(self, observable_type, observable, centrality):
+    def construct_vn_histogram(self, observable_type, observable, centrality):
         prefix = f"h_{observable_type}_{observable}"
 
         def accumulators(name):
@@ -1460,7 +1466,7 @@ class PlotResults(common_base.CommonBase):
         num, num_var = accumulators(f"{prefix}_{centrality}")
         yld, yld_var = accumulators(f"{prefix}_denom_{centrality}")
         if num is None or yld is None:
-            logger.warning(f"Missing v2 accumulators for {observable} {centrality}")
+            logger.warning(f"Missing v_n accumulators for {observable} {centrality}")
             return
         num_holes, num_holes_var = accumulators(f"{prefix}_holes_{centrality}")
         yld_holes, yld_holes_var = accumulators(f"{prefix}_holes_denom_{centrality}")
@@ -1513,11 +1519,11 @@ class PlotResults(common_base.CommonBase):
     def post_process_histogram(
         self, observable_type, observable, block, centrality, centrality_index: int, collection_label=""
     ):
-        if "v2" in observable and self.is_AA:
-            # hadron v2: event plane (<cos n(phi - Psi)>) or scalar product against the soft reference
+        if plot_results_STAT_utils.is_flow_observable(observable) and self.is_AA:
+            # hadron v_n: event plane (<cos n(phi - Psi)>) or scalar product against the soft reference
             h = self.observable_settings[f"jetscape_distribution{collection_label}"]
             if h:
-                self.construct_v2_histogram(observable_type, observable, centrality)
+                self.construct_vn_histogram(observable_type, observable, centrality)
 
         # For the ATLAS rapidity-dependence, we need to divide the histograms by their first bin (|y|<0.3) to form a double ratio
         if observable == "pt_y_atlas":
@@ -1596,8 +1602,8 @@ class PlotResults(common_base.CommonBase):
     def plot_observable(self, observable_type, observable: str, centrality, pt_suffix: str = "") -> None:
         label = f"{observable_type}_{observable}{self.suffix}_{centrality}{pt_suffix}"
 
-        if "v2" in observable:
-            # for hadron v2
+        if plot_results_STAT_utils.is_flow_observable(observable):
+            # for hadron v_n
             if self.observable_settings["jetscape_distribution"]:
                 self.plot_distribution_and_ratio(observable_type, observable, centrality, label, pt_suffix=pt_suffix)
             return

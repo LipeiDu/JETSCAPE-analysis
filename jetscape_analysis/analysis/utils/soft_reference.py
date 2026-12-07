@@ -11,6 +11,7 @@ numpy so it can be tested without fastjet.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,9 @@ def qn_vector_path(hadron_path: Path | str) -> Path:
         raise ValueError(msg)
     return hadron_path.with_name(QN_VECTOR_LABEL.join(hadron_path.name.rsplit(HADRONS_LABEL, 1)))
 
+
+# Scalar-product observables are named v<n>_sp_<experiment>; the name sets the harmonic n.
+_SP_NAME = re.compile(r"v(\d+)_sp_")
 
 # Per-event column holding the hydro jackknife group of events used by scalar-product observables.
 JACKKNIFE_GROUP_COLUMN = "hydro_jackknife_group"
@@ -97,6 +101,14 @@ class SPSettings:
 
     @classmethod
     def from_config(cls, name: str, block: Mapping[str, Any]) -> SPSettings:
+        """Settings from an observable's config block. The harmonic comes from the name, e.g. 3 for v3_sp_atlas."""
+        match = _SP_NAME.match(name)
+        if match is None:
+            msg = f"{name} is not a scalar-product observable name (v<n>_sp_<experiment>)"
+            raise ValueError(msg)
+        if "harmonic" in block:
+            msg = f"{name}: the harmonic comes from the observable name; remove the 'harmonic' key"
+            raise ValueError(msg)
         normalization = block.get("reference_normalization", "none")
         if normalization not in ("count", "none"):
             msg = f"{name}: unknown reference_normalization {normalization!r}"
@@ -108,14 +120,14 @@ class SPSettings:
             pt=(float(pt[0]), float(pt[1])),
             eta_max=float(block["associated_hadron"]["eta"]),
             window=(float(window[0]), float(window[1])),
-            harmonic=int(block.get("harmonic", 2)),
+            harmonic=int(match.group(1)),
             normalization=normalization,
         )
 
 
 def is_scalar_product_observable(name: str) -> bool:
-    """Scalar-product observables with a forward soft reference, e.g. ``v2_sp_atlas``."""
-    return "_sp_" in name and name.startswith("v")
+    """Scalar-product observables with a forward soft reference, e.g. ``v2_sp_atlas`` or ``v3_sp_atlas``."""
+    return _SP_NAME.match(name) is not None
 
 
 def sp_observables(hadron_correlation_config: Mapping[str, Any]) -> dict[str, SPSettings]:

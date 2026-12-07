@@ -32,6 +32,15 @@ def _warn_once(key: str, message: str) -> None:
         _warned_once.add(key)
         logger.warning(message)
 
+
+# Flow observables are named v<n>_..., e.g. v2_sp_atlas, v3_sp_atlas, v2_ep_atlas, and the jet v2_cms.
+_FLOW_OBSERVABLE = re.compile(r"v\d+_")
+
+
+def is_flow_observable(observable: str) -> bool:
+    """True for flow (v_n) observables, which are ratios read raw from the histograms, not scaled spectra."""
+    return _FLOW_OBSERVABLE.match(observable) is not None
+
 # Jet/substructure observables whose ANALYZER fill is migrated to the observable encoder
 # (obs.encode_name_for_storing_in_file). For these, the histogrammer and plotter must derive the
 # storage column / histogram name from the same encoder rather than hand-building a legacy

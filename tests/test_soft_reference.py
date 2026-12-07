@@ -35,15 +35,24 @@ def test_qn_vector_path() -> None:
 def test_settings_from_config() -> None:
     config = {
         "v2_sp_atlas": _ATLAS,
-        "v3_sp_atlas": {**_ATLAS, "harmonic": 3, "reference_normalization": "count"},
+        "v3_sp_atlas": {**_ATLAS, "reference_normalization": "count"},
+        "v4_sp_atlas": _ATLAS,
         "v2_sp_cms": {**_ATLAS, "enabled": False},
         "v2_ep_atlas": {"enabled": True},
     }
     settings = soft_reference.sp_observables(config)
-    assert sorted(settings) == ["v2_sp_atlas", "v3_sp_atlas"]
+    assert sorted(settings) == ["v2_sp_atlas", "v3_sp_atlas", "v4_sp_atlas"]
     v2 = settings["v2_sp_atlas"]
     assert (v2.pt, v2.eta_max, v2.window, v2.harmonic, v2.normalization) == ((5.0, 60.0), 2.5, (3.2, 4.9), 2, "none")
     assert (settings["v3_sp_atlas"].harmonic, settings["v3_sp_atlas"].normalization) == (3, "count")
+    assert settings["v4_sp_atlas"].harmonic == 4
+    with pytest.raises(ValueError, match="comes from the observable name"):
+        soft_reference.SPSettings.from_config("v3_sp_atlas", {**_ATLAS, "harmonic": 3})
+    with pytest.raises(ValueError, match="not a scalar-product observable"):
+        soft_reference.SPSettings.from_config("vn_sp_atlas", _ATLAS)
+    assert soft_reference.is_scalar_product_observable("v12_sp_alice")
+    assert not soft_reference.is_scalar_product_observable("v2_ep_atlas")
+    assert not soft_reference.is_scalar_product_observable("v2_four_particle_cumulants_cms")
     with pytest.raises(ValueError, match="reference_normalization"):
         soft_reference.SPSettings.from_config("v2_sp_atlas", {**_ATLAS, "reference_normalization": "et"})
 
@@ -72,16 +81,15 @@ def _expected_vectors(expected: dict, event_id: int, settings: soft_reference.SP
 
 
 @pytest.mark.parametrize("normalization", ["none", "count"])
-@pytest.mark.parametrize("harmonic", [2, 3])
+@pytest.mark.parametrize("harmonic", [2, 3, 4])
 def test_load_soft_reference_matches_particles(tmp_path: Path, normalization: str, harmonic: int) -> None:
     sidecar = parse_qn_vector.parse_to_parquet(
         tmp_path / "x_QnVector.parquet", _here / "qn_oversample3.dat.gz", events_per_chunk=10
     )
     assert sidecar == [tmp_path / "x_QnVector_00.parquet"]
-    settings = soft_reference.SPSettings.from_config(
-        "v2_sp_atlas", {**_ATLAS, "harmonic": harmonic, "reference_normalization": normalization}
-    )
-    table = soft_reference.load_soft_reference(sidecar[0], {"v2_sp_atlas": settings})
+    name = f"v{harmonic}_sp_atlas"
+    settings = soft_reference.SPSettings.from_config(name, {**_ATLAS, "reference_normalization": normalization})
+    table = soft_reference.load_soft_reference(sidecar[0], {name: settings})
     expected = json.loads((_here / "qn_oversample3_expected.json").read_text())
 
     np.testing.assert_array_equal(table.event_ids, [1, 4])
@@ -90,16 +98,23 @@ def test_load_soft_reference_matches_particles(tmp_path: Path, normalization: st
     for event_id in (1, 4):
         row = table.row(event_id)
         assert row is not None
-        reference = table.reference("v2_sp_atlas", row)
+        reference = table.reference(name, row)
         assert reference is not None
-        np.testing.assert_allclose(reference, _expected_vectors(expected, event_id, settings, k=3), rtol=1e-5)
+        # The Qn file rounds per-cell means: the error is ~1e-8 of the window multiplicity for every harmonic,
+        # which is a larger relative error when the vector is small (e.g. n = 4).
+        # With "count" normalization the vectors are already divided by the multiplicity.
+        multiplicity = np.asarray(expected["events"][str(event_id)]["count"]).sum() / 3
+        scale = multiplicity if normalization == "none" else 1.0
+        np.testing.assert_allclose(
+            reference, _expected_vectors(expected, event_id, settings, k=3), rtol=1e-5, atol=1e-6 * scale
+        )
 
 
 def test_load_soft_reference_rejects_missing_harmonic(tmp_path: Path) -> None:
     sidecar = parse_qn_vector.parse_to_parquet(
         tmp_path / "x_QnVector.parquet", _here / "qn_oversample1.dat.gz", events_per_chunk=-1, n_harmonics=2
     )
-    settings = soft_reference.SPSettings.from_config("v3_sp_atlas", {**_ATLAS, "harmonic": 3})
+    settings = soft_reference.SPSettings.from_config("v3_sp_atlas", _ATLAS)
     with pytest.raises(ValueError, match="harmonic 3"):
         soft_reference.load_soft_reference(sidecar[0], {"v3_sp_atlas": settings})
 

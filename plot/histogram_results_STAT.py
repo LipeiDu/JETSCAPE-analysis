@@ -607,8 +607,10 @@ class HistogramResults(common_base.CommonBase):
                 if self.is_AA and centrality not in self.observable_centrality_list:
                     self.observable_centrality_list.append(centrality)
 
-                # v2 ATLAS and CMS
-                if "v2" in observable and ("atlas" in observable or "cms" in observable):
+                # v_n ATLAS and CMS
+                if plot_results_STAT_utils.is_flow_observable(observable) and (
+                    "atlas" in observable or "cms" in observable
+                ):
                     # Construct appropriate binning
                     bins = self.plot_utils.bins_from_config(
                         block, self.sqrts, observable_type, observable, centrality, centrality_index, is_AA=self.is_AA
@@ -1523,8 +1525,10 @@ class HistogramResults(common_base.CommonBase):
 
         hname = f"h_{column_name}_{centrality}{pt_suffix}{name_suffix}"
 
-        if "hadron_correlation_v2" in hname:
-            # for v2 calculation only
+        if column_name.startswith("hadron_correlation_") and plot_results_STAT_utils.is_flow_observable(
+            column_name.removeprefix("hadron_correlation_")
+        ):
+            # for v_n calculation only: numerator and yield (denom)
             hname2 = f"h_{column_name}_denom_{centrality}{pt_suffix}"
 
             # Fill histogram
