@@ -284,13 +284,14 @@ def _particle_species(name: str, block: Mapping[str, Any]) -> tuple[int, ...]:
     return POI_SPECIES[species]
 
 
-# Multi-particle cumulants against a midrapidity soft reference: v<n>_four_particle_cumulants_<experiment>
-_CUMULANT_NAME = re.compile(r"v(\d+)_four_particle_cumulants_")
+# Multi-particle cumulants against a midrapidity soft reference: v<n>_{two,four}_particle_cumulants_<experiment>
+_CUMULANT_NAME = re.compile(r"v(\d+)_(two|four)_particle_cumulants_")
+_CUMULANT_ORDER = {"two": 2, "four": 4}
 
 
 @attrs.frozen
 class CumulantSettings:
-    """Configuration of one four-particle cumulant observable, v_n{4}(pT).
+    """Configuration of one cumulant observable, v_n{2}(pT) or v_n{4}(pT); the name sets n and the order.
 
     The reference particles are the soft Qn cells within the particles' own acceptance |eta| < eta_max (no
     eta gap), as ALICE and CMS do. The forward ``trigger_hadron`` windows of the scalar product do not apply.
@@ -302,6 +303,7 @@ class CumulantSettings:
     harmonic: int = 2
     eta_min: float = 0.0
     pids: tuple[int, ...] = POI_SPECIES["charged"]
+    order: int = 4
 
     @property
     def reference_eta(self) -> float:
@@ -311,7 +313,7 @@ class CumulantSettings:
     def from_config(cls, name: str, block: Mapping[str, Any]) -> CumulantSettings:
         match = _CUMULANT_NAME.match(name)
         if match is None:
-            msg = f"{name} is not a four-particle cumulant observable (v<n>_four_particle_cumulants_<exp>)"
+            msg = f"{name} is not a cumulant observable (v<n>_two_particle_cumulants_<exp> or v<n>_four_...)"
             raise ValueError(msg)
         for key in ("harmonic", "trigger_hadron"):
             if key in block:
@@ -321,7 +323,7 @@ class CumulantSettings:
         eta_min, eta_max = _particle_eta_range(name, block)
         if eta_min != 0.0:
             # The reference is |eta| < eta_max of the particles' own acceptance; a slice has no defined reference.
-            msg = f"{name}: v_n{{4}} needs associated_hadron.eta as a single |eta| < eta_max"
+            msg = f"{name}: cumulants need associated_hadron.eta as a single |eta| < eta_max"
             raise ValueError(msg)
         return cls(
             name=name,
@@ -329,16 +331,26 @@ class CumulantSettings:
             eta_max=eta_max,
             harmonic=int(match.group(1)),
             pids=_particle_species(name, block),
+            order=_CUMULANT_ORDER[match.group(2)],
         )
 
 
+def cumulant_order(name: str) -> int:
+    """2 for ``v<n>_two_particle_cumulants_<exp>``, 4 for ``v<n>_four_particle_cumulants_<exp>``."""
+    match = _CUMULANT_NAME.match(name)
+    if match is None:
+        msg = f"{name} is not a cumulant observable"
+        raise ValueError(msg)
+    return _CUMULANT_ORDER[match.group(2)]
+
+
 def is_cumulant_observable(name: str) -> bool:
-    """Four-particle cumulant observables, e.g. ``v2_four_particle_cumulants_alice``."""
+    """Cumulant observables, e.g. ``v2_four_particle_cumulants_alice`` or ``v2_two_particle_cumulants_cms``."""
     return _CUMULANT_NAME.match(name) is not None
 
 
 def cumulant_observables(hadron_correlation_config: Mapping[str, Any]) -> dict[str, CumulantSettings]:
-    """Settings of the enabled four-particle cumulant observables."""
+    """Settings of the enabled cumulant observables."""
     return {
         name: CumulantSettings.from_config(name, block)
         for name, block in hadron_correlation_config.items()

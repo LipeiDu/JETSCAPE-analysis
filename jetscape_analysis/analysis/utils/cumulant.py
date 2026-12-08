@@ -1,4 +1,4 @@
-"""Four-particle cumulant v_n{4}(pT) of high-pT particles against a midrapidity soft reference.
+"""Two- and four-particle cumulants v_n{2}(pT), v_n{4}(pT) of high-pT particles against a midrapidity soft reference.
 
 Plain numpy functions without ROOT or I/O, used like :mod:`scalar_product`: the analyzer fills additive
 accumulators event by event, and the plotting stage forms v_n{4} once they are summed.
@@ -20,8 +20,11 @@ reference sums do not, as for the scalar product. Then (CMS PLB 776 (2018) 195, 
 (2018) 103, Eq. 15):
 
     c_n{4} = <<4>> - 2<<2>>^2,    d_n{4} = <<4'>> - 2<<2'>><<2>>,    v_n{4}(pT) = -d_n{4} / (-c_n{4})^{3/4}
+    v_n{2}(pT) = <<2'>> / sqrt(<<2>>)
 
-v_n{4} is undefined where c_n{4} >= 0. Holes are subtracted from the POI numerators and weights.
+v_n{4} is undefined where c_n{4} >= 0, v_n{2} where <<2>> <= 0. v_n{2} uses the same accumulators (the
+four-particle ones are filled but unused) and no eta gap: the reference is the soft sector alone, so the jet-jet
+nonflow in a measured v_n{2} without a gap is absent here. Holes are subtracted from the POI numerators and weights.
 Uncertainties use the delete-one-group hydro jackknife of :mod:`scalar_product`.
 
 .. codeauthor:: Lipei Du
@@ -164,6 +167,28 @@ def _v4(t: dict[str, npt.NDArray[np.float64]], harmonic_power: float = 0.75) -> 
     return np.where((c < 0) & (den2 > 0) & (den4 > 0), value, np.nan)
 
 
+def _v2(t: dict[str, npt.NDArray[np.float64]]) -> npt.NDArray[np.float64]:
+    """<<2'>> / sqrt(<<2>>) from summed accumulators; NaN where undefined. Broadcasts over a leading group axis."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        two_weight = np.asarray(t["two_weight"])
+        c2 = np.where(two_weight > 0, t["two"] / np.where(two_weight > 0, two_weight, 1.0), np.nan)
+        c2 = np.asarray(c2)[..., np.newaxis]
+        den2 = np.asarray(t["den2"])
+        p2 = t["num2"] / np.where(den2 > 0, den2, 1.0)
+        value = p2 / np.sqrt(np.where(c2 > 0, c2, 1.0))
+    return np.where((c2 > 0) & (den2 > 0), value, np.nan)
+
+
+_ESTIMATORS = {2: _v2, 4: _v4}
+
+
+def _estimator(order: int):
+    if order not in _ESTIMATORS:
+        msg = f"Cumulant order must be 2 or 4, got {order}"
+        raise ValueError(msg)
+    return _ESTIMATORS[order]
+
+
 def _subtract_holes(
     particles: dict[str, npt.NDArray[np.float64]], holes: dict[str, npt.NDArray[np.float64]] | None
 ) -> dict[str, npt.NDArray[np.float64]]:
@@ -175,7 +200,7 @@ def _subtract_holes(
 
 @attrs.frozen
 class CumulantResult:
-    """v_n{4}(pT) and the reference cumulants behind it."""
+    """v_n{2} or v_n{4}(pT) and the reference cumulants behind it."""
 
     value: npt.NDArray[np.float64]
     c2: float
@@ -191,39 +216,46 @@ def finalize(
     reference: dict[str, float],
     particles: dict[str, npt.NDArray[np.float64]],
     holes: dict[str, npt.NDArray[np.float64]] | None = None,
+    order: int = 4,
 ) -> CumulantResult:
-    """v_n{4}(pT) from the summed accumulators.
+    """v_n{order}(pT) from the summed accumulators.
 
     Args:
         reference: Summed REFERENCE_KEYS.
         particles: Summed PARTICLE_KEYS per pT bin.
         holes: Hole contributions per pT bin, subtracted from the particle accumulators.
+        order: 2 for v_n{2}, 4 for v_n{4}.
     """
+    estimator = _estimator(order)
     t = {k: np.asarray(reference[k], dtype=np.float64) for k in REFERENCE_KEYS}
     t.update(_subtract_holes(particles, holes))
     c2 = float(t["two"] / t["two_weight"]) if t["two_weight"] > 0 else np.nan
     c4 = float(t["four"] / t["four_weight"]) if t["four_weight"] > 0 else np.nan
-    return CumulantResult(value=_v4(t), c2=c2, c4=c4)
+    return CumulantResult(value=estimator(t), c2=c2, c4=c4)
 
 
 def jackknife(
     reference: npt.NDArray[np.float64],
     particles: dict[str, npt.NDArray[np.float64]],
     holes: dict[str, npt.NDArray[np.float64]] | None = None,
+    order: int = 4,
 ) -> scalar_product.JackknifeResult:
-    """Delete-one-group jackknife of v_n{4} over hydro groups.
+    """Delete-one-group jackknife of v_n{order} over hydro groups.
 
     Args:
         reference: REFERENCE_KEYS per group, shape (n_groups, 4).
         particles: PARTICLE_KEYS per group and pT bin, each (n_groups, n_bins).
         holes: The same for holes, subtracted.
+        order: 2 for v_n{2}, 4 for v_n{4}.
     Returns:
-        As :func:`scalar_product.jackknife`: NaN errors where any leave-one-out c_n{4} >= 0 or a bin is empty.
+        As :func:`scalar_product.jackknife`: NaN errors where any leave-one-out estimate is undefined (c_n{4} >= 0,
+        or <<2>> <= 0 for v_n{2}) or a bin is empty.
     """
+    estimator = _estimator(order)
     ref = np.asarray(reference, dtype=np.float64)
     groups = _subtract_holes(particles, holes)
     if ref.ndim != 2 or ref.shape[1] != len(REFERENCE_KEYS) or any(v.shape[0] != ref.shape[0] for v in groups.values()):
         msg = f"Inconsistent jackknife shapes: reference {ref.shape}, particles {[v.shape for v in groups.values()]}"
         raise ValueError(msg)
     groups.update({k: ref[:, i] for i, k in enumerate(REFERENCE_KEYS)})
-    return scalar_product._leave_one_out(_v4, groups, ref[:, 1] > 0)
+    return scalar_product._leave_one_out(estimator, groups, ref[:, 1] > 0)

@@ -627,6 +627,75 @@ hadron_correlation:
                     table: Figure 2
                     index: "2"
 
+  v2_two_particle_cumulants_star: # two-particle cumulants
+    enabled: true
+    urls:
+      inspire_hep: https://inspirehep.net/literature/654226
+      hepdata: https://www.hepdata.net/record/ins654226
+
+    # One wide class: the cumulant sums add every 20-60% event, so the sample must have equal events per % of
+    # centrality over 20-60% (as minimum-bias data do), or v2{2} is biased toward the over-sampled classes.
+    centrality: [[20, 60]]
+    # Figure 2 bins are 4.55-6.55, 6.55-9.55, 9.55-12.05 GeV above 4.5 GeV; the cut keeps the first bin whole.
+    pt: [4.5, 12.1]
+
+    # STAR PRL 93 (2004) 252301, Figure 2, v2{2} (triangles; 20-60%): two-particle cumulants with TPC tracks
+    # (|eta| < 1.3), no eta gap. Here: <<2'>>/sqrt(<<2>>) with the soft Qn cells at |eta| < 1.3, which carry no jet-jet
+    # nonflow; the data do, and STAR shows v2{2} above v2{4} at high pT for that reason (vn design note, D12).
+    associated_hadron:
+      eta: 1.3
+
+    data:
+      pp:
+        hepdata:
+          record:
+            inspire_hep_id: 654226
+            version: 1
+          spectra:
+            quantity: v2_two_particle_cumulants
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: "#it{v}_{2}{2}"
+              range: [0.0, 0.3]
+            tables:
+              - parameters: { centrality: ["20_60"] }
+                systematics_names: {}
+                additional_systematics: {}
+                table: ""  # no pp or peripheral reference in this record
+                index: "1"
+      AA:
+        hepdata:
+          record:
+            inspire_hep_id: 654226
+            version: 1
+          spectra:
+            quantity: v2_two_particle_cumulants
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: ""
+            tables:
+              - parameters: { centrality: ["20_60"] }
+                systematics_names: {}
+                additional_systematics: {}
+                table: ""
+                index: ""
+          ratio:
+            quantity: v2_two_particle_cumulants
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: "#it{v}_{2}{2}"
+            tables:
+              - parameters: {}
+                systematics_names: {}
+                additional_systematics: {}
+                combinations:
+                  - parameters: { centrality: "20_60" }
+                    table: Figure 2
+                    index: "1"
+
 #------------------------------------------------------------------
 # Inclusive jet observables -- charged jets
 #------------------------------------------------------------------

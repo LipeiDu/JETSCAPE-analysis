@@ -615,7 +615,7 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
         are no _eta_neg terms; v_n = <Re(u_n Q_A*)> / sqrt(<AB><AC>/<BC>). With ``pairing: average``
         (v2_ep_alice) the particle column holds (t_A + t_B)/2 and _eta_neg holds t_B/2 of every particle; with
         ``pairing: full`` (ATLAS full FCal) the particle column holds Re(u_n Q_full*), Q_full from A + B.
-        Four-particle cumulant observables (e.g. v2_four_particle_cumulants_alice), against the midrapidity
+        Cumulant observables (e.g. v2_four_particle_cumulants_alice, v2_two_particle_cumulants_cms), against the midrapidity
         reference Q_n, Q_2n and multiplicity M (see :mod:`cumulant`):
             - ``hadron_correlation_{name}[_holes]``: [pT, Re(u_n Q_n*), quadruplet sum of <4'>] per hadron
             - ``hadron_correlation_{name}_reference_{two,two_weight,four,four_weight}``: the event's RFP sums

@@ -666,7 +666,7 @@ class HistogramResults(common_base.CommonBase):
                 if self.is_AA and centrality not in self.observable_centrality_list:
                     self.observable_centrality_list.append(centrality)
 
-                # v_n{4}: four-particle cumulants against the midrapidity soft reference (AA only)
+                # v_n{2}, v_n{4}: cumulants against the midrapidity soft reference (AA only)
                 if soft_reference.is_cumulant_observable(observable):
                     if not self.is_AA:
                         continue
@@ -810,7 +810,7 @@ class HistogramResults(common_base.CommonBase):
             self.output_list.append(h_denom)
 
     # -------------------------------------------------------------------------------------------
-    # Four-particle cumulant v_n{4}(pT) (see jetscape_analysis.analysis.utils.cumulant). Raw additive
+    # Cumulants v_n{2}(pT), v_n{4}(pT) (see jetscape_analysis.analysis.utils.cumulant). Raw additive
     # accumulators, never scaled, all TH1D/TH2D (the combination weights reach M^4):
     #   h_<obs>[_holes]_<cent>                sum of w * Re(u_n Q_n*) per pT bin      (<2'> numerator)
     #   h_<obs>[_holes]_denom_<cent>          sum of w * M                            (<2'> weight)
