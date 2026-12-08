@@ -620,3 +620,19 @@ def test_average_pairing_recovers_v2() -> None:
     # Both windows contribute: reference is the mean of R_A^2 and R_B^2.
     assert result.reference == pytest.approx(0.5 * ((0.08 * 1500) ** 2 + (0.12 * 700) ** 2), rel=0.05)
     assert np.all(np.abs((result.value - v2_hard) / result.error) < 4)
+
+
+def test_average_pairing_first_order_error_is_positive():
+    # t_A and t_B anti-correlated: the plain difference num_var - neg_var would be negative
+    t_a, t_b = np.array([1.0, -1.0, 0.5]), np.array([-1.0, 1.0, -0.4])
+    num = np.array([np.sum(0.5 * (t_a + t_b))])
+    num_var = np.array([np.sum((0.5 * (t_a + t_b)) ** 2)])
+    neg = np.array([np.sum(0.5 * t_b)])
+    neg_var = np.array([np.sum((0.5 * t_b) ** 2)])
+    assert num_var[0] - neg_var[0] < 0
+    references = (0.5, 0.4, 0.4, 1.0)
+    args = (num, num_var, neg, neg_var, np.array([3.0]), np.array([3.0]), references)
+    average = sp.finalize_three_subevent(*args, average=True)
+    assert np.all(average.error > 0)
+    exact = np.sqrt(np.sum((0.5 * t_a) ** 2) / 0.5 + neg_var[0] / 0.5 + average.value[0] ** 2 * 3.0) / 3.0
+    assert average.error[0] >= exact  # conservative bound

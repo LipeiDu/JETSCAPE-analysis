@@ -1174,7 +1174,7 @@ hadron_correlation:
 
   # CMS v2, scalar product
   v2_sp_cms:
-    enabled: false
+    enabled: true
     urls:
       inspire_hep: https://inspirehep.net/literature/1511868
       hepdata: https://www.hepdata.net/record/ins1511868
@@ -1183,6 +1183,10 @@ hadron_correlation:
 
     # Measurement goes to 1.0 GeV, but we cut at 5 GeV to keep data volume reasonable
     pt: [5., 100.]
+    # Bin edges inferred (HEPData gives the mean pT per bin, no edges): each point is the mean of a pT^-5 spectrum
+    # in round bins to within 0.2 GeV; 14-20-26-35 also match HIN-15-014 Fig. 3. Unconfirmed by CMS; see the
+    # vn design note, "CMS bin edges".
+    bins: [5., 6., 7., 8., 10., 12., 14., 20., 26., 35., 45., 60., 80., 100.]
 
     trigger_hadron:
       # Reference is constructed within this range
@@ -1274,7 +1278,7 @@ hadron_correlation:
 
   # CMS v2, four-particle cumulants
   v2_four_particle_cumulants_cms: # four-particle cumulants
-    enabled: false
+    enabled: true
     urls:
       inspire_hep: https://inspirehep.net/literature/1511868
       hepdata: https://www.hepdata.net/record/ins1511868
@@ -1282,6 +1286,10 @@ hadron_correlation:
     centrality: [[5, 10], [10, 20], [20, 30], [30, 40], [40, 50]]
     # Measurement goes to 1.0 GeV, but we cut at 5 GeV to keep data volume reasonable
     pt: [5., 100.]
+    # Bin edges inferred (HEPData gives the mean pT per bin, no edges): each point is the mean of a pT^-5 spectrum
+    # in round bins to within 0.2 GeV; 14-20-26-35 also match HIN-15-014 Fig. 3. Unconfirmed by CMS; see the
+    # vn design note, "CMS bin edges".
+    bins: [5., 6., 7., 8., 10., 12., 14., 20., 26., 35., 45., 60., 80., 100.]
 
     # Q-cumulant v2{4}(pT). Reference particles: the soft Qn cells within the same |eta| < 1 (no eta gap; the
     # paper defines none for the cumulants, although HEPData repeats the SP qualifier |Delta eta| > 3),

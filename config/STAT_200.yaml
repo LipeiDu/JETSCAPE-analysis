@@ -565,6 +565,8 @@ hadron_correlation:
       inspire_hep: https://inspirehep.net/literature/654226
       hepdata: https://www.hepdata.net/record/ins654226
 
+    # One wide class: the cumulant sums add every 20-60% event, so the sample must have equal events per % of
+    # centrality over 20-60% (as minimum-bias data do), or v2{4} is biased toward the over-sampled classes.
     centrality: [[20, 60]]
     # Figure 2 bins are 4.55-6.55, 6.55-9.55, 9.55-12.05 GeV above 4.5 GeV; the cut keeps the first bin whole.
     pt: [4.5, 12.1]

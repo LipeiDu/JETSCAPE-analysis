@@ -1846,14 +1846,17 @@ hadron_correlation:
                     table: Table 21
 
   v2_ep_cms:
-    enabled: false
-    # Off until bins are set: the HEPData tables give pT central values without bin edges.
+    enabled: true
     urls:
       inspire_hep: https://inspirehep.net/literature/1107659
       hepdata: https://www.hepdata.net/record/ins1107659
 
     centrality: [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 40], [40, 50]]
-    pt: [5.0, 20.0]
+    # Bin edges inferred (HEPData gives the mean pT per bin, no edges): each point is the mean of a pT^-5 spectrum
+    # in round bins to within 0.1 GeV; the 22 GeV edge also matches the paper's 0.5-22 GeV systematics range.
+    # Unconfirmed by CMS; see the vn design note, "CMS bin edges".
+    pt: [5.0, 22.0]
+    bins: [5., 6., 8., 10., 12., 16., 22.]
 
     # CMS PRC 87 (2013) 014902, Eq. 14: tracks at eta >= 0 (< 0) use the HF- (HF+) plane, 3 < |eta| < 5, with the
     # three-subevent resolution against the other HF and the tracker |eta| < 0.8.
@@ -1933,15 +1936,18 @@ hadron_correlation:
                     table: Table 9
 
   v2_four_particle_cumulants_cms:
-    enabled: false
+    enabled: true
     # four-particle cumulants (CMS: generating-function cumulants, reference 0.3 < pT < 3 GeV at |eta| < 0.8).
-    # Off until bins are set: the HEPData tables give pT central values without bin edges.
     urls:
       inspire_hep: https://inspirehep.net/literature/1107659
       hepdata: https://www.hepdata.net/record/ins1107659
 
     centrality: [[5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 40], [40, 50]]
-    pt: [5.0, 20.0]
+    # Bin edges inferred (HEPData gives the mean pT per bin, no edges): each point is the mean of a pT^-5 spectrum
+    # in round bins to within 0.1 GeV; the 22 GeV edge also matches the paper's 0.5-22 GeV systematics range.
+    # Unconfirmed by CMS; see the vn design note, "CMS bin edges".
+    pt: [5.0, 22.0]
+    bins: [5., 6., 8., 10., 12., 16., 22.]
 
     associated_hadron:
       eta: 0.8
