@@ -598,7 +598,7 @@ hadron:
 hadron_correlation:
   # ATLAS v2, scalar product
   v2_sp_atlas:
-    enabled: false
+    enabled: true
     urls:
       inspire_hep: https://inspirehep.net/literature/1686834
       hepdata: https://www.hepdata.net/record/ins1686834
@@ -691,7 +691,7 @@ hadron_correlation:
                     table: Table 8
 
   v3_sp_atlas:
-    enabled: false
+    enabled: true
     urls:
       inspire_hep: https://inspirehep.net/literature/1686834
       hepdata: https://www.hepdata.net/record/ins1686834
@@ -785,7 +785,7 @@ hadron_correlation:
                     table: Table 19
 
   v4_sp_atlas:
-    enabled: false
+    enabled: true
     urls:
       inspire_hep: https://inspirehep.net/literature/1686834
       hepdata: https://www.hepdata.net/record/ins1686834
@@ -880,7 +880,7 @@ hadron_correlation:
 
   # ATLAS v2, event plane
   v2_ep_atlas:
-    enabled: false
+    enabled: true
     urls:
       inspire_hep: https://inspirehep.net/literature/1686834
       hepdata: https://www.hepdata.net/record/ins1686834
@@ -1262,7 +1262,7 @@ hadron_correlation:
 
   # ALICE v2, four-particle cumulants
   v2_four_particle_cumulants_alice: # four-particle cumulants
-    enabled: false
+    enabled: true
     urls:
       inspire_hep: https://inspirehep.net/literature/1666817
       hepdata: https://www.hepdata.net/record/ins1666817
