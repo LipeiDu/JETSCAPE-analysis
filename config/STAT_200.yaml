@@ -466,6 +466,166 @@ hadron_trigger_hadron:
                 file: "custom_data.yaml"
 
 #------------------------------------------------------------------
+# Hadron correlations without a clear trigger
+# e.g. hadron vn, etc...
+#------------------------------------------------------------------
+hadron_correlation:
+  # PHENIX pi0 v2 with the reaction plane of MPC and RXN_in combined
+  v2_ep_pi0_phenix:
+    enabled: true
+    urls:
+      inspire_hep: https://inspirehep.net/literature/858845
+      hepdata: https://www.hepdata.net/record/ins858845
+
+    centrality: [[0, 10], [10, 20], [20, 30], [30, 40], [40, 50], [50, 60]]
+    pt: [5.0, 18.0]
+
+    # PHENIX PRL 105 (2010) 142301: one plane from RXN_in (1.5 < |eta| < 2.8) and MPC (3.1 < |eta| < 3.9) combined,
+    # north + south, with the sub-event resolution (sigma_RP ~ 0.52 central, 0.73 mid-central). The letter gives no
+    # recipe; we follow PHENIX practice (PRC 80 054907): the full N+S plane, R(sqrt(2) chi_sub) from the N/S
+    # subevents (pairing: full). pi0 in the EMCal, |eta| < 0.35 (pi0 do not decay in the JETSCAPE output).
+    trigger_hadron:
+      eta: [[1.5, 2.8], [3.1, 3.9]]
+    associated_hadron:
+      eta: 0.35
+      species: pi0
+    pairing: full
+    event_plane: qn
+
+    data:
+      pp:
+        hepdata:
+          record:
+            inspire_hep_id: 858845
+            version: 1
+          spectra:
+            quantity: v2_ep
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: "#it{v}_{2}^{#pi^{0}}{EP}"
+              range: [0.0, 0.3]
+            tables:
+              - parameters: { centrality: ["0_10", "10_20", "20_30", "30_40", "40_50", "50_60"] }
+                systematics_names: {}
+                additional_systematics: {}
+                table: ""  # no pp or peripheral reference in this record
+                index: "1"
+      AA:
+        hepdata:
+          record:
+            inspire_hep_id: 858845
+            version: 1
+          spectra:
+            quantity: v2_ep
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: ""
+            tables:
+              - parameters: { centrality: ["0_10", "10_20", "20_30", "30_40", "40_50", "50_60"] }
+                systematics_names: {}
+                additional_systematics: {}
+                table: ""
+                index: ""
+          ratio:
+            quantity: v2_ep
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: "#it{v}_{2}^{#pi^{0}}{EP}"
+            tables:
+              - parameters: {}
+                systematics_names: {}
+                additional_systematics: {}
+                combinations:
+                  - parameters: { centrality: "0_10" }
+                    table: Figure 1a
+                    index: "1"
+                  - parameters: { centrality: "10_20" }
+                    table: Figure 1a
+                    index: "2"
+                  - parameters: { centrality: "20_30" }
+                    table: Figure 1a
+                    index: "3"
+                  - parameters: { centrality: "30_40" }
+                    table: Figure 1a
+                    index: "4"
+                  - parameters: { centrality: "40_50" }
+                    table: Figure 1a
+                    index: "5"
+                  - parameters: { centrality: "50_60" }
+                    table: Figure 1a
+                    index: "6"
+
+  # STAR charged-hadron v2{4} at 20-60%
+  v2_four_particle_cumulants_star: # four-particle cumulants
+    enabled: true
+    urls:
+      inspire_hep: https://inspirehep.net/literature/654226
+      hepdata: https://www.hepdata.net/record/ins654226
+
+    centrality: [[20, 60]]
+    # Figure 2 bins are 4.55-6.55, 6.55-9.55, 9.55-12.05 GeV above 4.5 GeV; the cut keeps the first bin whole.
+    pt: [4.5, 12.1]
+
+    # STAR PRL 93 (2004) 252301, Figure 2 (20-60%, stated in the text): generating-function cumulants with TPC tracks
+    # (|eta| < 1.3, as in the 130 GeV analysis). Here: Q-cumulants with the soft Qn cells at |eta| < 1.3 as reference.
+    associated_hadron:
+      eta: 1.3
+
+    data:
+      pp:
+        hepdata:
+          record:
+            inspire_hep_id: 654226
+            version: 1
+          spectra:
+            quantity: v2_four_particle_cumulants
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: "#it{v}_{2}{4}"
+              range: [0.0, 0.3]
+            tables:
+              - parameters: { centrality: ["20_60"] }
+                systematics_names: {}
+                additional_systematics: {}
+                table: ""  # no pp or peripheral reference in this record
+                index: "1"
+      AA:
+        hepdata:
+          record:
+            inspire_hep_id: 654226
+            version: 1
+          spectra:
+            quantity: v2_four_particle_cumulants
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: ""
+            tables:
+              - parameters: { centrality: ["20_60"] }
+                systematics_names: {}
+                additional_systematics: {}
+                table: ""
+                index: ""
+          ratio:
+            quantity: v2_four_particle_cumulants
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: "#it{v}_{2}{4}"
+            tables:
+              - parameters: {}
+                systematics_names: {}
+                additional_systematics: {}
+                combinations:
+                  - parameters: { centrality: "20_60" }
+                    table: Figure 2
+                    index: "2"
+
+#------------------------------------------------------------------
 # Inclusive jet observables -- charged jets
 #------------------------------------------------------------------
 inclusive_chjet:
