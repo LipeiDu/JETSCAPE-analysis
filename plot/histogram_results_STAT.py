@@ -677,9 +677,9 @@ class HistogramResults(common_base.CommonBase):
                         self.histogram_cumulant(observable_type, observable, bins=bins, centrality=centrality)
                     continue
 
-                # v_n ATLAS and CMS
+                # v_n: ATLAS and CMS, and any observable against the Qn reference (e.g. v2_sp_alice)
                 if plot_results_STAT_utils.is_flow_observable(observable) and (
-                    "atlas" in observable or "cms" in observable
+                    "atlas" in observable or "cms" in observable or soft_reference.uses_qn_reference(observable, block)
                 ):
                     # Construct appropriate binning
                     bins = self.plot_utils.bins_from_config(

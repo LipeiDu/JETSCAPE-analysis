@@ -10,11 +10,12 @@ numpy so it can be tested without fastjet.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import attrs
 import awkward as ak
@@ -30,6 +31,8 @@ HADRONS_LABEL = "final_state_hadrons"
 QN_VECTOR_LABEL = "QnVector"
 # Charged hadrons used by the hadron v2 observables (e-, mu-, pi+, K+, p+, Sigma+, Sigma-, Xi-, Omega-)
 CHARGED_HADRON_PIDS = np.array([11, 13, 211, 321, 2212, 3222, 3112, 3312, 3334])
+# Particle-of-interest species (associated_hadron.species): charged hadrons (default) or neutral pions (PHENIX)
+POI_SPECIES: dict[str, tuple[int, ...]] = {"charged": tuple(int(p) for p in CHARGED_HADRON_PIDS), "pi0": (111,)}
 
 
 def qn_vector_path(hadron_path: Path | str) -> Path:
@@ -117,28 +120,49 @@ class SPSettings:
     name: str
     pt: tuple[float, float]
     eta_max: float
-    window: tuple[float, float]
+    # Signed eta windows of the forward subevents A and B. Mirrored (ATLAS, CMS): A = (-hi, -lo), B = (lo, hi).
+    # With a resolution_subevent (ALICE): A = trigger_hadron (V0A), B = resolution_subevent (V0C).
+    window_a: tuple[float, float]
+    window_b: tuple[float, float]
+    # Further mirrored |eta| ranges joined to both windows (trigger_hadron.eta as a list of ranges; PHENIX
+    # combines RXN_in 1.5-2.8 and MPC 3.1-3.9 on each side). Window A gets (-hi, -lo), B gets (lo, hi).
+    extra_ranges: tuple[tuple[float, float], ...] = ()
     harmonic: int = 2
     normalization: scalar_product.Normalization = "none"
-    # |eta| < tracker_eta: midrapidity subevent C of a three-subevent reference (CMS); None for two subevents.
+    # |eta| < tracker_eta: midrapidity subevent C of a three-subevent reference (CMS, ALICE); None for two.
     tracker_eta: float | None = None
+    # Which forward vector each particle is correlated with (see scalar_product.Pairing).
+    pairing: scalar_product.Pairing = "opposite"
+    # Particles at eta_min <= |eta| < eta_max (associated_hadron.eta as [eta_min, eta_max]; ATLAS PLB 707 slices).
+    eta_min: float = 0.0
+    # |PDG| codes of the particles of interest (associated_hadron.species)
+    pids: tuple[int, ...] = POI_SPECIES["charged"]
+
+    @property
+    def fixed_pairing(self) -> bool:
+        """Every particle is correlated with A (ALICE 2018)."""
+        return self.pairing == "fixed"
 
     @classmethod
     def header_event_plane(cls, name: str, block: Mapping[str, Any]) -> SPSettings:
         """Particle cuts and harmonic of an event-plane observable measured against the event-header angle.
 
-        The reference fields are unused there; window is (0, 0).
+        The reference fields are unused there; the windows are (0, 0).
         """
         match = _QN_FLOW_NAME.match(name)
         if match is None or match.group(2) != "ep" or event_plane_source(name, block) != "header":
             msg = f"{name} is not an event-plane observable with event_plane: header"
             raise ValueError(msg)
         pt = block["pt"]
+        eta_min, eta_max = _particle_eta_range(name, block)
         return cls(
             name=name,
             pt=(float(pt[0]), float(pt[1])),
-            eta_max=float(block["associated_hadron"]["eta"]),
-            window=(0.0, 0.0),
+            eta_max=eta_max,
+            eta_min=eta_min,
+            pids=_particle_species(name, block),
+            window_a=(0.0, 0.0),
+            window_b=(0.0, 0.0),
             harmonic=int(match.group(1)),
             normalization="unit",
         )
@@ -172,18 +196,92 @@ class SPSettings:
                 raise ValueError(msg)
             normalization = "count" if configured == "count" else "none"
         pt = block["pt"]
-        window = block["trigger_hadron"]["eta"]
+        eta_min, eta_max = _particle_eta_range(name, block)
+        window, extra_ranges = _forward_ranges(name, block)
         tracker = block.get("tracker_subevent")
         tracker_eta = None if tracker is None else float(tracker["eta"])
+        resolution = block.get("resolution_subevent")
+        if resolution is None:
+            window_a, window_b = scalar_product.mirrored_windows(window)
+        else:
+            # ALICE: trigger_hadron is the signed window A (V0A), resolution_subevent the other forward
+            # window B (V0C). Particles are correlated with A (fixed) or with A and B (average).
+            if tracker_eta is None:
+                msg = f"{name}: resolution_subevent needs a tracker_subevent (three-subevent resolution)"
+                raise ValueError(msg)
+            window_a = (float(window[0]), float(window[1]))
+            window_b = (float(resolution["eta"][0]), float(resolution["eta"][1]))
+        pairing = _pairing(name, block, normalization, tracker_eta)
         return cls(
             name=name,
             pt=(float(pt[0]), float(pt[1])),
-            eta_max=float(block["associated_hadron"]["eta"]),
-            window=(float(window[0]), float(window[1])),
+            eta_max=eta_max,
+            eta_min=eta_min,
+            pids=_particle_species(name, block),
+            window_a=window_a,
+            window_b=window_b,
+            extra_ranges=extra_ranges,
             harmonic=int(match.group(1)),
             normalization=normalization,
             tracker_eta=tracker_eta,
+            pairing=pairing,
         )
+
+
+def _forward_ranges(name: str, block: Mapping[str, Any]) -> tuple[tuple[float, float], tuple[tuple[float, float], ...]]:
+    """trigger_hadron.eta as (first range, further mirrored ranges); a single [lo, hi] has no further ranges."""
+    window = block["trigger_hadron"]["eta"]
+    if not isinstance(window[0], (list, tuple)):
+        return (float(window[0]), float(window[1])), ()
+    # A union of mirrored |eta| ranges: the first sets window_a/b, the rest are joined to both
+    if "resolution_subevent" in block:
+        msg = f"{name}: a list of trigger_hadron.eta ranges needs mirrored windows (no resolution_subevent)"
+        raise ValueError(msg)
+    ranges = sorted((float(lo), float(hi)) for lo, hi in window)
+    for (_, hi), (lo, _) in itertools.pairwise(ranges):
+        if lo < hi:
+            msg = f"{name}: trigger_hadron.eta ranges overlap: {window}"
+            raise ValueError(msg)
+    return ranges[0], tuple(ranges[1:])
+
+
+def _pairing(
+    name: str, block: Mapping[str, Any], normalization: str, tracker_eta: float | None
+) -> scalar_product.Pairing:
+    """The configured pairing, checked against the geometry (see scalar_product.Pairing)."""
+    resolution = block.get("resolution_subevent")
+    pairing = block.get("pairing", "opposite" if resolution is None else "fixed")
+    if pairing not in scalar_product.PAIRINGS:
+        msg = f"{name}: unknown pairing {pairing!r}, expected one of {scalar_product.PAIRINGS}"
+        raise ValueError(msg)
+    if (pairing in ("fixed", "average")) != (resolution is not None):
+        msg = f"{name}: pairing {pairing!r} needs {'a' if resolution is None else 'no'} resolution_subevent"
+        raise ValueError(msg)
+    if pairing == "full" and (normalization != "unit" or tracker_eta is not None):
+        msg = f"{name}: full-window pairing is a two-subevent event-plane method (v<n>_ep_, no tracker_subevent)"
+        raise ValueError(msg)
+    return cast("scalar_product.Pairing", pairing)
+
+
+def _particle_eta_range(name: str, block: Mapping[str, Any]) -> tuple[float, float]:
+    """|eta| range of the particles: associated_hadron.eta as eta_max, or as [eta_min, eta_max]."""
+    eta = block["associated_hadron"]["eta"]
+    if isinstance(eta, (list, tuple)):
+        lo, hi = float(eta[0]), float(eta[1])
+        if not 0 <= lo < hi:
+            msg = f"{name}: associated_hadron.eta must be eta_max or [eta_min, eta_max] with 0 <= eta_min < eta_max"
+            raise ValueError(msg)
+        return lo, hi
+    return 0.0, float(eta)
+
+
+def _particle_species(name: str, block: Mapping[str, Any]) -> tuple[int, ...]:
+    """|PDG| codes of the particles of interest from associated_hadron.species (default: charged hadrons)."""
+    species = block["associated_hadron"].get("species", "charged")
+    if species not in POI_SPECIES:
+        msg = f"{name}: unknown associated_hadron.species {species!r}, expected one of {sorted(POI_SPECIES)}"
+        raise ValueError(msg)
+    return POI_SPECIES[species]
 
 
 # Multi-particle cumulants against a midrapidity soft reference: v<n>_four_particle_cumulants_<experiment>
@@ -202,6 +300,8 @@ class CumulantSettings:
     pt: tuple[float, float]
     eta_max: float
     harmonic: int = 2
+    eta_min: float = 0.0
+    pids: tuple[int, ...] = POI_SPECIES["charged"]
 
     @property
     def reference_eta(self) -> float:
@@ -267,14 +367,15 @@ def select_particles(
     pid: npt.NDArray[np.int64],
     settings: SPSettings | CumulantSettings,
 ) -> npt.NDArray[np.bool_]:
-    """High-pT charged hadrons inside the observable's pT range and |eta| acceptance."""
+    """High-pT particles of the observable's species inside its pT range and eta_min <= |eta| < eta_max."""
     pt = np.asarray(pt, dtype=np.float64)
     eta = np.asarray(eta, dtype=np.float64)
     return (
         (settings.pt[0] < pt)
         & (pt < settings.pt[1])
+        & (np.abs(eta) >= settings.eta_min)
         & (np.abs(eta) < settings.eta_max)
-        & np.isin(np.abs(np.asarray(pid)), CHARGED_HADRON_PIDS)
+        & np.isin(np.abs(np.asarray(pid)), settings.pids)
     )
 
 
@@ -301,14 +402,21 @@ class SoftReferenceTable:
     def reference(self, name: str, row: int) -> tuple[complex, complex, complex | None] | None:
         """(Q_A, Q_B, Q_C) of an observable for one event, or None if the reference is undefined.
 
-        Q_A and Q_B are the negative- and positive-eta windows; Q_C is the midrapidity subevent of a
-        three-subevent reference, or None for two subevents.
+        Q_A and Q_B are the forward windows (mirrored: negative and positive eta; fixed pairing: the window the
+        particles are correlated with, and the other one); Q_C is the midrapidity subevent of a three-subevent
+        reference, or None for two subevents.
         """
         vectors = self.vectors[name]
         if not vectors.valid[row]:
             return None
         q_c = None if vectors.q_c is None else complex(vectors.q_c[row])
         return complex(vectors.q_a[row]), complex(vectors.q_b[row]), q_c
+
+    def full_vector(self, name: str, row: int) -> complex:
+        """Full-window vector Q_A + Q_B of an observable for one event (normalized as Q_A and Q_B)."""
+        q_full = self.vectors[name].q_full
+        assert q_full is not None
+        return complex(q_full[row])
 
     def reference_flow(self, name: str, row: int) -> tuple[complex, complex, float] | None:
         """(Q_n, Q_2n, M) of a cumulant observable for one event, or None if M < 4."""
@@ -348,7 +456,14 @@ def load_soft_reference(
         if settings.harmonic > n_harmonics:
             msg = f"{name}: harmonic {settings.harmonic} not stored in {path} (n_harmonics = {n_harmonics})"
             raise ValueError(msg)
-        masks = scalar_product.window_masks(grid.eta_edges(), settings.window)
+        edges = grid.eta_edges()
+        mask_a = scalar_product.window_mask(edges, settings.window_a)
+        mask_b = scalar_product.window_mask(edges, settings.window_b)
+        for extra in settings.extra_ranges:
+            extra_a, extra_b = scalar_product.mirrored_windows(extra)
+            mask_a = mask_a | scalar_product.window_mask(edges, extra_a)
+            mask_b = mask_b | scalar_product.window_mask(edges, extra_b)
+        masks = (mask_a, mask_b)
         reference = scalar_product.reference_vectors(
             count, q_cos, q_sin, oversampling, masks, settings.harmonic, settings.normalization
         )

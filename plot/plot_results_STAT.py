@@ -795,7 +795,21 @@ class PlotResults(common_base.CommonBase):
                 "v3_sp_atlas",
                 "v4_sp_atlas",
                 "v2_sp_cms",
+                "v2_sp_alice",
+                "v3_sp_alice",
+                "v4_sp_alice",
                 "v2_ep_atlas",
+                "v3_ep_atlas",
+                "v4_ep_atlas",
+                "v2_ep_atlas_eta_0_1",
+                "v2_ep_atlas_eta_1_2",
+                "v2_ep_atlas_eta_2_2p5",
+                "v2_ep_alice",
+                "v3_ep_alice",
+                "v4_ep_alice",
+                "v2_ep_cms",
+                "v2_ep_pi0_phenix",
+                "v2_four_particle_cumulants_star",
                 "v2_four_particle_cumulants_alice",
                 "v2_four_particle_cumulants_cms",
                 "dihadron_star",
@@ -1478,18 +1492,23 @@ class PlotResults(common_base.CommonBase):
         logger.info(f"{observable}{label} {centrality}: jackknife over {jk.n_groups} hydro groups{fallback}")
         return np.where(defined, jk.error, sp.error)
 
-    def _sp_two_subevent(self, observable, centrality, particles, holes, reference, groups):
-        """v_n{SP} = <Re(u_n Q_opp*)> / sqrt(<Re(Q_A Q_B*)>) (ATLAS), with and without hole subtraction."""
+    def _sp_two_subevent(self, observable, centrality, particles, holes, reference, groups, full_window=False):
+        """v_n{SP} = <Re(u_n Q_opp*)> / sqrt(<Re(Q_A Q_B*)>) (ATLAS), with and without hole subtraction.
+
+        With ``full_window`` (ATLAS full-FCal event plane) the denominator is the full-window resolution.
+        """
         results = {}
         for label, subtract in (("", True), ("_unsubtracted", False)):
             holes_args = holes if subtract and holes is not None else ()
-            sp = scalar_product.finalize(*particles, *reference, *holes_args)
+            sp = scalar_product.finalize(*particles, *reference, *holes_args, full_window=full_window)
             error = sp.error
             if groups is None:
                 logger.warning(f"{observable} {centrality}: no hydro jackknife groups; first-order errors")
             else:
                 jk_holes = (groups["num_holes"], groups["yld_holes"]) if subtract and "num_holes" in groups else ()
-                jk = scalar_product.jackknife(groups["num"], groups["yld"], groups["reference"], *jk_holes)
+                jk = scalar_product.jackknife(
+                    groups["num"], groups["yld"], groups["reference"], *jk_holes, full_window=full_window
+                )
                 error = self._jackknife_error(observable, label, centrality, sp, jk)
             results[label] = (sp.value, error)
         logger.info(f"{observable} {centrality}: <Re(Q_A Q_B*)> = {sp.reference:.6g} +- {sp.reference_error:.3g}")
@@ -1603,7 +1622,7 @@ class PlotResults(common_base.CommonBase):
         )
         return results
 
-    def construct_vn_histogram(self, observable_type, observable, centrality):
+    def construct_vn_histogram(self, observable_type, observable, centrality, block=None):
         prefix = f"h_{observable_type}_{observable}"
         h_num = self.input_file.Get(f"{prefix}_{centrality}")
         if soft_reference.is_cumulant_observable(observable):
@@ -1635,7 +1654,12 @@ class PlotResults(common_base.CommonBase):
             if self.input_file.Get(f"{prefix}_reference_ac_{centrality}"):
                 results = self._sp_three_subevent(prefix, observable, centrality, particles, holes, reference, groups)
             else:
-                results = self._sp_two_subevent(observable, centrality, particles, holes, reference, groups)
+                full_window = (
+                    block is not None
+                    and soft_reference.uses_qn_reference(observable, block)
+                    and soft_reference.SPSettings.from_config(observable, block).pairing == "full"
+                )
+                results = self._sp_two_subevent(observable, centrality, particles, holes, reference, groups, full_window)
         else:
             for label, subtract in (("", True), ("_unsubtracted", False)):
                 holes_args = holes if subtract and holes is not None else ()
@@ -1665,7 +1689,7 @@ class PlotResults(common_base.CommonBase):
             # hadron v_n: event plane (<cos n(phi - Psi)>) or scalar product against the soft reference
             h = self.observable_settings[f"jetscape_distribution{collection_label}"]
             if h:
-                self.construct_vn_histogram(observable_type, observable, centrality)
+                self.construct_vn_histogram(observable_type, observable, centrality, block)
 
         # For the ATLAS rapidity-dependence, we need to divide the histograms by their first bin (|y|<0.3) to form a double ratio
         if observable == "pt_y_atlas":
