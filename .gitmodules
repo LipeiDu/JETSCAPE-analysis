@@ -1,4 +1,4 @@
 [submodule "data/hard-sector-data-curation"]
 	path = data/hard-sector-data-curation
-	url = https://github.com/jingyucms/hard-sector-data-curation.git
-	branch = main
+	url = https://github.com/LipeiDu/hard-sector-data-curation.git
+	branch = vn-hepdata
