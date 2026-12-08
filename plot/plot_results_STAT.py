@@ -1514,7 +1514,7 @@ class PlotResults(common_base.CommonBase):
         logger.info(f"{observable} {centrality}: <Re(Q_A Q_B*)> = {sp.reference:.6g} +- {sp.reference_error:.3g}")
         return results
 
-    def _sp_three_subevent(self, prefix, observable, centrality, particles, holes, reference, groups):
+    def _sp_three_subevent(self, prefix, observable, centrality, particles, holes, reference, groups, average=False):
         """Three-subevent v_n{SP} (CMS): particles at eta < 0 use the other forward window's resolution."""
         num, num_var, yld, yld_var = particles
         zeros = np.zeros_like(num)
@@ -1537,7 +1537,7 @@ class PlotResults(common_base.CommonBase):
             if subtract and holes is not None:
                 holes_args = (holes[0], holes[1], holes_neg, holes_neg_var, holes[2], holes[3])
             sp = scalar_product.finalize_three_subevent(
-                num, num_var, neg, neg_var, yld, yld_var, references, holes_args
+                num, num_var, neg, neg_var, yld, yld_var, references, holes_args, average=average
             )
             error = sp.error
             if groups is None or "reference_ac" not in groups:
@@ -1645,20 +1645,20 @@ class PlotResults(common_base.CommonBase):
         # against the reference; otherwise (event plane from the header angle) v_n = <cos n(phi - Psi)>.
         results = {}
         h_reference = self.input_file.Get(f"{prefix}_reference_{centrality}")
-        if "_sp_" in observable and not h_reference:
+        uses_qn = block is not None and soft_reference.uses_qn_reference(observable, block)
+        if (uses_qn or "_sp_" in observable) and not h_reference:
             logger.warning(f"Missing soft reference for {observable} {centrality}")
             return
         if h_reference:
             reference = [h_reference.GetBinContent(i) for i in (1, 2, 3)]
             groups = self.sp_jackknife_accumulators(prefix, centrality)
             if self.input_file.Get(f"{prefix}_reference_ac_{centrality}"):
-                results = self._sp_three_subevent(prefix, observable, centrality, particles, holes, reference, groups)
-            else:
-                full_window = (
-                    block is not None
-                    and soft_reference.uses_qn_reference(observable, block)
-                    and soft_reference.SPSettings.from_config(observable, block).pairing == "full"
+                average = uses_qn and soft_reference.SPSettings.from_config(observable, block).pairing == "average"
+                results = self._sp_three_subevent(
+                    prefix, observable, centrality, particles, holes, reference, groups, average
                 )
+            else:
+                full_window = uses_qn and soft_reference.SPSettings.from_config(observable, block).pairing == "full"
                 results = self._sp_two_subevent(observable, centrality, particles, holes, reference, groups, full_window)
         else:
             for label, subtract in (("", True), ("_unsubtracted", False)):

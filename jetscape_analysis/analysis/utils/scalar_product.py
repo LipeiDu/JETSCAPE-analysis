@@ -555,6 +555,7 @@ def finalize_three_subevent(
     yield_sumw2: npt.NDArray[np.float64],
     references: tuple[float, float, float, float],
     holes: tuple[npt.NDArray[np.float64], ...] | None = None,
+    average: bool = False,
 ) -> SPResult:
     """Three-subevent v_n{SP} from summed accumulators.
 
@@ -565,6 +566,9 @@ def finalize_three_subevent(
         references: (sum Re(Q_a Q_b*), sum Re(Q_a Q_c*), sum Re(Q_b Q_c*), number of soft samples).
         holes: Optional (numerator, numerator_sumw2, numerator_neg, numerator_neg_sumw2, yield, yield_sumw2)
             of holes, subtracted from the corresponding particle sums.
+        average: Average pairing: the particle sum holds (t_A + t_B)/2 and the "eta < 0" sum t_B/2 of the same
+            particles, so the t_A/2 part is not a subset and its sum of squares is bounded by
+            2 (numerator_sumw2 + numerator_neg_sumw2) instead of taken as the difference.
     Returns:
         v_n{SP} per bin. The first-order error propagates the numerator and yield only, with the resolutions
         fixed (the hydro jackknife includes the reference). ``reference`` is the mean of R_pos and R_neg, or
@@ -587,7 +591,8 @@ def finalize_three_subevent(
     safe_yld = np.where(yld > 0, yld, 1.0)
     with np.errstate(invalid="ignore", divide="ignore"):
         neg_term = np.where(neg_var != 0, neg_var / r_neg, 0.0)
-    variance = ((num_var - neg_var) / r_pos + neg_term) / safe_yld**2 + value**2 * yld_var / safe_yld**2
+    first_var = 2 * (num_var + neg_var) if average else num_var - neg_var
+    variance = (first_var / r_pos + neg_term) / safe_yld**2 + value**2 * yld_var / safe_yld**2
     error = np.where(np.isfinite(value), np.sqrt(np.clip(variance, 0.0, None)), np.nan)
     # Mean squared resolution of the windows in use: R_pos alone if no particle used B.
     reference = 0.5 * (r_pos + r_neg) if np.any(neg != 0) else r_pos

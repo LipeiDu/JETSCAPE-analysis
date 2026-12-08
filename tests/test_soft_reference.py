@@ -393,3 +393,14 @@ def test_shipped_200_config_parses() -> None:
     assert (phenix.pairing, phenix.pids, phenix.eta_max) == ("full", (111,), 0.35)
     assert (phenix.window_b, phenix.extra_ranges) == ((1.5, 2.8), ((3.1, 3.9),))
     assert soft_reference.cumulant_observables(hadron_correlation)["v2_four_particle_cumulants_star"].eta_max == 1.3
+
+
+def test_cumulant_settings_species_and_eta():
+    block = {"pt": [5, 50], "associated_hadron": {"eta": 0.8, "species": "pi0"}}
+    settings = soft_reference.CumulantSettings.from_config("v2_four_particle_cumulants_x", block)
+    assert settings.pids == (111,)
+    assert settings.eta_max == 0.8
+    with pytest.raises(ValueError, match="single"):
+        soft_reference.CumulantSettings.from_config(
+            "v2_four_particle_cumulants_x", {"pt": [5, 50], "associated_hadron": {"eta": [0.5, 0.8]}}
+        )

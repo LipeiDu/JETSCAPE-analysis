@@ -318,11 +318,17 @@ class CumulantSettings:
                 msg = f"{name}: remove '{key}'; the harmonic comes from the name and the reference is |eta| < associated_hadron.eta"
                 raise ValueError(msg)
         pt = block["pt"]
+        eta_min, eta_max = _particle_eta_range(name, block)
+        if eta_min != 0.0:
+            # The reference is |eta| < eta_max of the particles' own acceptance; a slice has no defined reference.
+            msg = f"{name}: v_n{{4}} needs associated_hadron.eta as a single |eta| < eta_max"
+            raise ValueError(msg)
         return cls(
             name=name,
             pt=(float(pt[0]), float(pt[1])),
-            eta_max=float(block["associated_hadron"]["eta"]),
+            eta_max=eta_max,
             harmonic=int(match.group(1)),
+            pids=_particle_species(name, block),
         )
 
 
