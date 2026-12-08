@@ -1276,6 +1276,96 @@ hadron_correlation:
                   - parameters: { centrality: "40_50" }
                     table: Table 6
 
+  # CMS v3{SP}, same record and method as v2_sp_cms
+  v3_sp_cms:
+    enabled: true
+    urls:
+      inspire_hep: https://inspirehep.net/literature/1511868
+      hepdata: https://www.hepdata.net/record/ins1511868
+
+    centrality: [[0, 5], [5, 10], [10, 20], [20, 30], [30, 40], [40, 50]]
+
+    # Harmonic n = 3 comes from the name. CMS v3{SP}: Tables 8-13 (0-5% ... 40-50%); Table 14 (50-60%) is
+    # outside the centrality range here and stops at 14 GeV. Same pT points as v2, so the same inferred bins.
+
+    # Measurement goes to 1.0 GeV, but we cut at 5 GeV to keep data volume reasonable
+    pt: [5., 100.]
+    # Bin edges inferred (HEPData gives the mean pT per bin, no edges): each point is the mean of a pT^-5 spectrum
+    # in round bins to within 0.2 GeV; 14-20-26-35 also match HIN-15-014 Fig. 3. Unconfirmed by CMS; see the
+    # vn design note, "CMS bin edges".
+    bins: [5., 6., 7., 8., 10., 12., 14., 20., 26., 35., 45., 60., 80., 100.]
+
+    trigger_hadron:
+      # Reference is constructed within this range
+      eta: [3.0, 5.0]
+    associated_hadron:
+      eta: 1.0
+    # Three-subevent reference (CMS, PLB 776 (2018) 195, Eq. 1): subevent C is |eta| < 0.75 at midrapidity.
+    # Count-weighted from the Qn grid (CMS weights tracks by pT); the 0.7-0.8 cells count half.
+    tracker_subevent:
+      eta: 0.75
+
+    data:
+      pp:
+        hepdata:
+          record:
+            inspire_hep_id: 1511868
+            version: 1
+          spectra:
+            quantity: v3_sp
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: "#it{v}_{3}(SP)"
+              range: [0.0, 0.3]
+            tables:
+              - parameters: { centrality: ["0_5", "10_20", "20_30", "30_40", "40_50", "5_10"] }
+                systematics_names: {}
+                additional_systematics: {}
+                table: Table 14
+                index: "1"
+      AA:
+        hepdata:
+          record:
+            inspire_hep_id: 1511868
+            version: 1
+          spectra:
+            quantity: v3_sp
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: ""
+            tables:
+              - parameters: { centrality: ["0_5", "10_20", "20_30", "30_40", "40_50", "5_10"] }
+                systematics_names: {}
+                additional_systematics: {}
+                table: ""
+                index: ""
+          ratio:
+            quantity: v3_sp
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: "#it{v}_{3}(SP)"
+            tables:
+              - parameters: {}
+                systematics_names: {}
+                additional_systematics: {}
+                index: "1"
+                combinations:
+                  - parameters: { centrality: "0_5" }
+                    table: Table 8
+                  - parameters: { centrality: "5_10" }
+                    table: Table 9
+                  - parameters: { centrality: "10_20" }
+                    table: Table 10
+                  - parameters: { centrality: "20_30" }
+                    table: Table 11
+                  - parameters: { centrality: "30_40" }
+                    table: Table 12
+                  - parameters: { centrality: "40_50" }
+                    table: Table 13
+
   # CMS v2, four-particle cumulants
   v2_four_particle_cumulants_cms: # four-particle cumulants
     enabled: true

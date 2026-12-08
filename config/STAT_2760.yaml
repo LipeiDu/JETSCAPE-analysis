@@ -2017,6 +2017,92 @@ hadron_correlation:
                   - parameters: { centrality: "40_50" }
                     table: Table 32
 
+  v2_two_particle_cumulants_cms:
+    enabled: true
+    # Two-particle cumulants v2{2}, Tables 13-21 of the same record (CMS: Q-cumulants, reference 0.3 < pT < 3 GeV
+    # at |eta| < 0.8, no eta gap). Here: <<2'>>/sqrt(<<2>>) with the soft Qn cells at |eta| < 0.8, which carry no
+    # jet-jet nonflow; the data do (see the vn design note, D12).
+    urls:
+      inspire_hep: https://inspirehep.net/literature/1107659
+      hepdata: https://www.hepdata.net/record/ins1107659
+
+    centrality: [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 40], [40, 50]]
+    # Bin edges inferred (HEPData gives the mean pT per bin, no edges): each point is the mean of a pT^-5 spectrum
+    # in round bins to within 0.1 GeV; the 22 GeV edge also matches the paper's 0.5-22 GeV systematics range.
+    # Unconfirmed by CMS; see the vn design note, "CMS bin edges".
+    pt: [5.0, 22.0]
+    bins: [5., 6., 8., 10., 12., 16., 22.]
+
+    associated_hadron:
+      eta: 0.8
+
+    data:
+      pp:
+        hepdata:
+          record:
+            inspire_hep_id: 1107659
+            version: 1
+          spectra:
+            quantity: v2_two_particle_cumulants
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: "#it{v}_{2}{2}"
+              range: [0.0, 0.3]
+            tables:
+              - parameters: { centrality: ["0_5", "10_15", "15_20", "20_25", "25_30", "30_35", "35_40", "40_50", "5_10"] }
+                systematics_names: {}
+                additional_systematics: {}
+                table: ""  # no pp reference in this record
+                index: "1"
+      AA:
+        hepdata:
+          record:
+            inspire_hep_id: 1107659
+            version: 1
+          spectra:
+            quantity: v2_two_particle_cumulants
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: ""
+            tables:
+              - parameters: { centrality: ["0_5", "10_15", "15_20", "20_25", "25_30", "30_35", "35_40", "40_50", "5_10"] }
+                systematics_names: {}
+                additional_systematics: {}
+                table: ""
+                index: ""
+          ratio:
+            quantity: v2_two_particle_cumulants
+            x_axis:
+              label: "#it{p}_{T} (GeV/#it{c})"
+            y_axis:
+              label: "#it{v}_{2}{2}"
+            tables:
+              - parameters: {}
+                systematics_names: {}
+                additional_systematics: {}
+                index: "1"
+                combinations:
+                  - parameters: { centrality: "0_5" }
+                    table: Table 13
+                  - parameters: { centrality: "5_10" }
+                    table: Table 14
+                  - parameters: { centrality: "10_15" }
+                    table: Table 15
+                  - parameters: { centrality: "15_20" }
+                    table: Table 16
+                  - parameters: { centrality: "20_25" }
+                    table: Table 17
+                  - parameters: { centrality: "25_30" }
+                    table: Table 18
+                  - parameters: { centrality: "30_35" }
+                    table: Table 19
+                  - parameters: { centrality: "35_40" }
+                    table: Table 20
+                  - parameters: { centrality: "40_50" }
+                    table: Table 21
+
 #------------------------------------------------------------------
 # Inclusive jet observables -- charged jets
 #------------------------------------------------------------------

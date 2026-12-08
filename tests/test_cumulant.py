@@ -1,4 +1,4 @@
-"""Tests for the four-particle cumulant v_n{4}(pT): Q-cumulant sums against brute force, flow toys, jackknife,
+"""Tests for the cumulants v_n{2}(pT) and v_n{4}(pT): Q-cumulant sums against brute force, flow toys, jackknife,
 settings and the sidecar loader."""
 
 from __future__ import annotations
@@ -111,6 +111,57 @@ def test_flow_toy_recovers_v2() -> None:
     assert np.all(jk.error < 0.02)
 
 
+def test_flow_toy_recovers_v2_two_particle() -> None:
+    """v_n{2} = <<2'>>/sqrt(<<2>>) from the same accumulators; without nonflow or fluctuations it equals v_n{4}."""
+    rng = np.random.default_rng(3)
+    reference, particles = _toy(rng, 200, 0.10, (0.05, 0.20))
+    ref = dict(zip(cumulant.REFERENCE_KEYS, reference.sum(axis=0), strict=True))
+    summed = {k: v.sum(axis=0) for k, v in particles.items()}
+    result = cumulant.finalize(ref, summed, order=2)
+    np.testing.assert_allclose(result.c2, 0.10**2, rtol=0.15)
+    np.testing.assert_allclose(result.value, [0.05, 0.20], atol=0.015)
+    # By hand from the sums
+    expected = (summed["num2"] / summed["den2"]) / np.sqrt(ref["two"] / ref["two_weight"])
+    np.testing.assert_allclose(result.value, expected, rtol=1e-12)
+
+    groups = np.arange(len(reference)) % scalar_product.N_JACKKNIFE_GROUPS
+    ref_groups = np.zeros((scalar_product.N_JACKKNIFE_GROUPS, 4))
+    np.add.at(ref_groups, groups, reference)
+    poi_groups = {}
+    for k, v in particles.items():
+        poi_groups[k] = np.zeros((scalar_product.N_JACKKNIFE_GROUPS, 2))
+        np.add.at(poi_groups[k], groups, v)
+    jk = cumulant.jackknife(ref_groups, poi_groups, order=2)
+    np.testing.assert_allclose(jk.value, result.value)
+    assert np.all(np.isfinite(jk.error))
+    # v_n{2} has a smaller statistical error than v_n{4} on the same events
+    assert np.all(jk.error < cumulant.jackknife(ref_groups, poi_groups).error)
+
+
+def test_two_particle_undefined_and_order_checks() -> None:
+    particles = {"num2": np.array([1.0]), "den2": np.array([1.0]), "num4": np.array([1.0]), "den4": np.array([1.0])}
+    # <<2>> <= 0: v_n{2} undefined, whatever c{4}
+    reference = {"two": -1e-4, "two_weight": 1.0, "four": -1e-4, "four_weight": 1.0}
+    assert np.isnan(cumulant.finalize(reference, particles, order=2).value).all()
+    with pytest.raises(ValueError, match="order must be 2 or 4"):
+        cumulant.finalize(reference, particles, order=6)
+
+
+def test_two_particle_settings() -> None:
+    name = "v2_two_particle_cumulants_cms"
+    settings = soft_reference.CumulantSettings.from_config(name, _ALICE)
+    assert (settings.harmonic, settings.order, settings.reference_eta) == (2, 2, 0.8)
+    assert soft_reference.CumulantSettings.from_config("v3_four_particle_cumulants_x", _ALICE).order == 4
+    assert soft_reference.is_cumulant_observable(name)
+    assert not soft_reference.is_scalar_product_observable(name)
+    assert soft_reference.cumulant_order(name) == 2
+    assert soft_reference.cumulant_order("v2_four_particle_cumulants_star") == 4
+    with pytest.raises(ValueError, match="not a cumulant"):
+        soft_reference.cumulant_order("v2_sp_cms")
+    config = {name: _ALICE, "v2_four_particle_cumulants_cms": _ALICE}
+    assert sorted(soft_reference.cumulant_observables(config)) == ["v2_four_particle_cumulants_cms", name]
+
+
 def test_holes_are_subtracted() -> None:
     rng = np.random.default_rng(4)
     reference, particles = _toy(rng, 60, 0.10, (0.15, 0.15))
@@ -168,7 +219,7 @@ def test_settings_from_config() -> None:
         soft_reference.CumulantSettings.from_config(
             "v2_four_particle_cumulants_alice", {**_ALICE, "trigger_hadron": {"eta": [2.8, 5.1]}}
         )
-    with pytest.raises(ValueError, match="not a four-particle"):
+    with pytest.raises(ValueError, match="not a cumulant"):
         soft_reference.CumulantSettings.from_config("v2_sp_atlas", _ALICE)
     config = {
         "v2_four_particle_cumulants_alice": _ALICE,
