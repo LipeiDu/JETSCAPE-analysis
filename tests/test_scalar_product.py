@@ -447,6 +447,64 @@ def test_three_subevent_jackknife_matches_brute_force() -> None:
     np.testing.assert_allclose(with_holes.value, result.value, rtol=1e-12)
 
 
+def test_signed_window_mask() -> None:
+    centers = 0.5 * (ETA_EDGES[:-1] + ETA_EDGES[1:])
+    v0a = sp.window_mask(ETA_EDGES, (2.8, 5.1))
+    v0c = sp.window_mask(ETA_EDGES, (-3.6, -1.7))
+    np.testing.assert_array_equal(v0a, (centers > 2.8) & (centers < 5.1))
+    np.testing.assert_array_equal(v0c, (centers > -3.6) & (centers < -1.7))
+    assert (v0a.sum(), v0c.sum()) == (23, 19)
+    with pytest.raises(ValueError, match="cell edge"):
+        sp.window_mask(ETA_EDGES, (2.85, 5.1))
+    with pytest.raises(ValueError, match="lo < hi"):
+        sp.window_mask(ETA_EDGES, (-1.7, -3.6))
+    assert sp.mirrored_windows((3.2, 4.9)) == ((-4.9, -3.2), (3.2, 4.9))
+    with pytest.raises(ValueError, match="0 <= lo < hi"):
+        sp.mirrored_windows((-1.0, 2.0))
+
+
+def test_fixed_pairing_uses_window_a_for_all_particles() -> None:
+    q_a, q_b = 2.0 + 0j, 1j
+    phi, eta = np.array([0.0, 0.0]), np.array([0.5, -0.5])
+    np.testing.assert_allclose(sp.particle_terms(phi, eta, q_a, q_b, HARMONIC, fixed=True), [2.0, 2.0])
+    np.testing.assert_allclose(sp.particle_terms(phi, eta, q_a, q_b, HARMONIC), [2.0, 0.0])
+
+
+def test_alice_geometry_recovers_v2() -> None:
+    """V0A (a) is paired with every particle; V0C (b) and the TPC (c) enter only the resolution."""
+    rng = np.random.default_rng(11)
+    n_events, v2_hard = 3000, 0.06
+    n_bins = PT_EDGES.size - 1
+    t = {k: np.zeros(n_bins) for k in ("num", "num2", "yld", "yld2")}
+    refs = np.zeros(3)
+    v_ref, mult = {"a": 0.08, "b": 0.12, "c": 0.06}, {"a": 1500, "b": 700, "c": 1200}
+    for _ in range(n_events):
+        psi = rng.uniform(-np.pi, np.pi)
+        q = {
+            k: v_ref[k] * m * np.exp(2j * psi) + np.sqrt(m / 2) * (rng.standard_normal() + 1j * rng.standard_normal())
+            for k, m in mult.items()
+        }
+        refs += [(q["a"] * np.conj(q["b"])).real, (q["a"] * np.conj(q["c"])).real, (q["b"] * np.conj(q["c"])).real]
+        pt, eta = rng.uniform(5, 40, 60), rng.uniform(-0.8, 0.8, 60)
+        terms = sp.particle_terms(_sample_phi(rng, 60, v2_hard, psi), eta, q["a"], q["b"], HARMONIC, fixed=True)
+        b = np.digitize(pt, PT_EDGES) - 1
+        np.add.at(t["num"], b, terms)
+        np.add.at(t["num2"], b, terms**2)
+        np.add.at(t["yld"], b, 1.0)
+        np.add.at(t["yld2"], b, 1.0)
+    zeros = np.zeros(n_bins)
+    result = sp.finalize_three_subevent(
+        t["num"], t["num2"], zeros, zeros, t["yld"], t["yld2"], (*refs, float(n_events))
+    )
+    assert result.reference == pytest.approx((0.08 * 1500) ** 2, rel=0.05)
+    assert np.all(np.abs((result.value - v2_hard) / result.error) < 4)
+    # R_neg is never used: a negative <bc> (undefined R_neg) leaves the result unchanged.
+    flipped = sp.finalize_three_subevent(
+        t["num"], t["num2"], zeros, zeros, t["yld"], t["yld2"], (refs[0], -refs[1], -refs[2], float(n_events))
+    )
+    np.testing.assert_allclose(flipped.value, result.value)
+
+
 def test_unit_normalization_gives_event_plane_directions() -> None:
     soft, _ = _toy(seed=3, n_events=5, v2_ref=0.1, v2_hard=0.0, oversampling=2)
     masks = sp.window_masks(ETA_EDGES, WINDOW)
@@ -457,3 +515,108 @@ def test_unit_normalization_gives_event_plane_directions() -> None:
     np.testing.assert_allclose(np.angle(unit.q_a), np.angle(raw.q_a))
     # Re(Q_A Q_B*) of unit vectors is cos n(Psi_A - Psi_B)
     np.testing.assert_allclose(unit.product(), np.cos(np.angle(raw.q_a) - np.angle(raw.q_b)))
+
+
+def test_pairing_terms() -> None:
+    q_a, q_b, q_full = 2.0 + 0j, 1j, -1.0 + 0j
+    phi, eta = np.array([0.0, 0.0]), np.array([0.5, -0.5])
+    terms, mask, second = sp.pairing_terms(phi, eta, q_a, q_b, HARMONIC, "opposite")
+    np.testing.assert_allclose(terms, [2.0, 0.0])
+    assert mask.tolist() == [False, True]
+    assert second.tolist() == [0.0]
+    terms, mask, second = sp.pairing_terms(phi, eta, q_a, q_b, HARMONIC, "fixed")
+    np.testing.assert_allclose(terms, [2.0, 2.0])
+    assert not mask.any()
+    assert second.size == 0
+    # Average: the particle sum holds (t_A + t_B)/2 and the B sum t_B/2, so their difference is t_A/2.
+    phi = np.array([np.pi / 4, 0.0])
+    terms, mask, second = sp.pairing_terms(phi, eta, q_a, q_b, HARMONIC, "average")
+    np.testing.assert_allclose(terms, [0.5, 1.0], atol=1e-12)
+    assert mask.all()
+    np.testing.assert_allclose(second, [0.5, 0.0], atol=1e-12)
+    terms, mask, _ = sp.pairing_terms(phi, eta, q_a, q_b, HARMONIC, "full", q_full)
+    np.testing.assert_allclose(terms, [0.0, -1.0], atol=1e-12)
+    assert not mask.any()
+    with pytest.raises(ValueError, match="q_full"):
+        sp.pairing_terms(phi, eta, q_a, q_b, HARMONIC, "full")
+    with pytest.raises(ValueError, match="Unknown pairing"):
+        sp.pairing_terms(phi, eta, q_a, q_b, HARMONIC, "both")  # type: ignore[arg-type]
+
+
+def test_full_event_plane_resolution() -> None:
+    chi = np.array([0.1, 0.5, 1.0, 2.0, 5.0])
+    np.testing.assert_allclose(sp.chi_from_resolution(sp.resolution_from_chi(chi)), chi, rtol=1e-9)
+    # Limits: R ~ sqrt(pi)/2 chi at small chi, R -> 1 at large chi.
+    assert sp.resolution_from_chi(1e-4) == pytest.approx(np.sqrt(np.pi) / 2 * 1e-4, rel=1e-6)
+    assert sp.resolution_from_chi(50.0) == pytest.approx(1.0, abs=1e-3)
+    # Low resolution: R_full -> sqrt(2) R_sub; high resolution: below sqrt(2) R_sub and below 1.
+    r_sub = 0.01
+    assert sp.full_event_plane_resolution(r_sub**2) == pytest.approx(np.sqrt(2) * r_sub, rel=1e-3)
+    r_sub = 0.9
+    assert np.sqrt(2) * r_sub > 1 > sp.full_event_plane_resolution(r_sub**2) > r_sub
+    assert np.isnan(sp.full_event_plane_resolution(-0.1))
+    assert np.isnan(sp.chi_from_resolution(1.0))
+
+
+def _gaussian_q(rng: np.random.Generator, v: float, m: int, psi: float) -> complex:
+    """Flow vector of m particles with flow v around psi, with Gaussian fluctuations."""
+    return complex(v * m * np.exp(2j * psi) + np.sqrt(m / 2) * (rng.standard_normal() + 1j * rng.standard_normal()))
+
+
+def test_full_window_event_plane_recovers_v2() -> None:
+    """ATLAS full FCal: <cos 2(phi - Psi_full)> / R(sqrt(2) chi_sub) recovers v2 at intermediate resolution."""
+    rng = np.random.default_rng(5)
+    n_events, v2_hard, v_ref, mult = 5000, 0.1, 0.07, 100
+    n_bins = PT_EDGES.size - 1
+    num, num2, yld = np.zeros(n_bins), np.zeros(n_bins), np.zeros(n_bins)
+    refs = np.zeros(3)
+    for _ in range(n_events):
+        psi = rng.uniform(-np.pi, np.pi)
+        q_a, q_b = _gaussian_q(rng, v_ref, mult, psi), _gaussian_q(rng, v_ref, mult, psi)
+        full = (q_a + q_b) / abs(q_a + q_b)
+        q_a, q_b = q_a / abs(q_a), q_b / abs(q_b)
+        product = (q_a * np.conj(q_b)).real
+        refs += [product, product**2, 1.0]
+        pt, eta = rng.uniform(5, 40, 60), rng.uniform(-2.5, 2.5, 60)
+        terms, _, _ = sp.pairing_terms(_sample_phi(rng, 60, v2_hard, psi), eta, q_a, q_b, HARMONIC, "full", full)
+        b = np.digitize(pt, PT_EDGES) - 1
+        np.add.at(num, b, terms)
+        np.add.at(num2, b, terms**2)
+        np.add.at(yld, b, 1.0)
+    result = sp.finalize(num, num2, yld, yld, *refs, full_window=True)
+    assert np.all(np.abs((result.value - v2_hard) / result.error) < 4)
+    # sqrt(2) R_sub would overestimate the full resolution by several percent here.
+    naive = num / yld / (np.sqrt(2) * np.sqrt(refs[0] / refs[2]))
+    assert np.all(naive < 0.97 * v2_hard)
+    # The jackknife ratio uses the same resolution.
+    np.testing.assert_allclose(sp._ratio(num, yld, refs[0], refs[2], full_window=True), result.value)
+
+
+def test_average_pairing_recovers_v2() -> None:
+    """ALICE 2012: v_n from V0A and from V0C, each with its three-subevent resolution, averaged."""
+    rng = np.random.default_rng(13)
+    n_events, v2_hard = 3000, 0.06
+    n_bins = PT_EDGES.size - 1
+    t = {k: np.zeros(n_bins) for k in ("num", "num2", "neg", "neg2", "yld")}
+    refs = np.zeros(3)
+    v_ref, mult = {"a": 0.08, "b": 0.12, "c": 0.06}, {"a": 1500, "b": 700, "c": 1200}
+    for _ in range(n_events):
+        psi = rng.uniform(-np.pi, np.pi)
+        q = {k: _gaussian_q(rng, v_ref[k], m, psi) for k, m in mult.items()}
+        refs += [(q["a"] * np.conj(q["b"])).real, (q["a"] * np.conj(q["c"])).real, (q["b"] * np.conj(q["c"])).real]
+        pt, eta = rng.uniform(5, 40, 60), rng.uniform(-0.8, 0.8, 60)
+        terms, mask, second = sp.pairing_terms(
+            _sample_phi(rng, 60, v2_hard, psi), eta, q["a"], q["b"], HARMONIC, "average"
+        )
+        b = np.digitize(pt, PT_EDGES) - 1
+        np.add.at(t["num"], b, terms)
+        np.add.at(t["num2"], b, terms**2)
+        np.add.at(t["neg"], b[mask], second)
+        np.add.at(t["neg2"], b[mask], second**2)
+        np.add.at(t["yld"], b, 1.0)
+    result = sp.finalize_three_subevent(
+        t["num"], t["num2"], t["neg"], t["neg2"], t["yld"], t["yld"], (*refs, float(n_events))
+    )
+    # Both windows contribute: reference is the mean of R_A^2 and R_B^2.
+    assert result.reference == pytest.approx(0.5 * ((0.08 * 1500) ** 2 + (0.12 * 700) ** 2), rel=0.05)
+    assert np.all(np.abs((result.value - v2_hard) / result.error) < 4)

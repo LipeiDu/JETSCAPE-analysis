@@ -10,6 +10,7 @@ import json
 import shutil
 from pathlib import Path
 
+import attrs
 import numpy as np
 import pytest
 from jetscape_analysis.analysis.reader import parse_qn_vector, skim_ascii
@@ -22,6 +23,15 @@ _ATLAS = {
     "pt": [5.0, 60.0],
     "trigger_hadron": {"eta": [3.2, 4.9]},
     "associated_hadron": {"eta": 2.5},
+}
+
+
+_ALICE = {
+    "pt": [5.0, 50.0],
+    "trigger_hadron": {"eta": [2.8, 5.1]},
+    "resolution_subevent": {"eta": [-3.6, -1.7]},
+    "associated_hadron": {"eta": 0.8},
+    "tracker_subevent": {"eta": 0.8},
 }
 
 
@@ -61,7 +71,8 @@ def test_settings_from_config() -> None:
     assert soft_reference.is_event_plane_observable("v2_ep_atlas")
     assert not soft_reference.uses_qn_reference("v2_ep_atlas", {"event_plane": "header"})
     v2 = settings["v2_sp_atlas"]
-    assert (v2.pt, v2.eta_max, v2.window, v2.harmonic, v2.normalization) == ((5.0, 60.0), 2.5, (3.2, 4.9), 2, "none")
+    assert (v2.pt, v2.eta_max, v2.harmonic, v2.normalization) == ((5.0, 60.0), 2.5, 2, "none")
+    assert (v2.window_a, v2.window_b, v2.fixed_pairing) == ((-4.9, -3.2), (3.2, 4.9), False)
     assert (settings["v3_sp_atlas"].harmonic, settings["v3_sp_atlas"].normalization) == (3, "count")
     assert settings["v4_sp_atlas"].harmonic == 4
     with pytest.raises(ValueError, match="comes from the observable name"):
@@ -87,7 +98,7 @@ def test_select_particles() -> None:
 
 def _expected_vectors(expected: dict, event_id: int, settings: soft_reference.SPSettings, k: int) -> tuple:
     edges = np.linspace(-5.2, 5.2, 105)
-    masks = scalar_product.window_masks(edges, settings.window)
+    masks = [scalar_product.window_mask(edges, w) for w in (settings.window_a, settings.window_b)]
     event = expected["events"][str(event_id)]
     count = np.asarray(event["count"])
     q = np.asarray(event["q_cos"])[settings.harmonic - 1] + 1j * np.asarray(event["q_sin"])[settings.harmonic - 1]
@@ -215,7 +226,7 @@ def test_load_three_subevent_reference(tmp_path: Path, normalization: str) -> No
     block = {**_CMS, "reference_normalization": normalization}
     settings = soft_reference.SPSettings.from_config("v2_sp_cms", block)
     assert settings.tracker_eta == 0.75
-    assert settings.window == (3.0, 5.0)
+    assert (settings.window_a, settings.window_b) == ((-5.0, -3.0), (3.0, 5.0))
     table = soft_reference.load_soft_reference(sidecar[0], {"v2_sp_cms": settings})
     expected = json.loads((_here / "qn_oversample3_expected.json").read_text())
     weights = scalar_product.cell_weights(np.linspace(-5.2, 5.2, 105), 0.75)
@@ -236,3 +247,149 @@ def test_load_three_subevent_reference(tmp_path: Path, normalization: str) -> No
         np.testing.assert_allclose(
             [q_a, q_b], _expected_vectors(expected, event_id, settings, k=3), rtol=1e-5, atol=1e-6 * scale
         )
+
+
+def test_alice_settings_and_reference(tmp_path: Path) -> None:
+    """ALICE: A is V0A (2.8 < eta < 5.1), B is V0C (-3.6 < eta < -1.7), C is |eta| < 0.8; fixed pairing."""
+    settings = soft_reference.SPSettings.from_config("v2_sp_alice", _ALICE)
+    assert (settings.window_a, settings.window_b) == ((2.8, 5.1), (-3.6, -1.7))
+    assert (settings.tracker_eta, settings.fixed_pairing, settings.eta_max) == (0.8, True, 0.8)
+    for n in (3, 4):
+        higher = soft_reference.SPSettings.from_config(f"v{n}_sp_alice", _ALICE)
+        assert (higher.harmonic, higher.window_a, higher.fixed_pairing) == (n, (2.8, 5.1), True)
+    no_tracker = {k: v for k, v in _ALICE.items() if k != "tracker_subevent"}
+    with pytest.raises(ValueError, match="needs a tracker_subevent"):
+        soft_reference.SPSettings.from_config("v2_sp_alice", no_tracker)
+
+    sidecar = parse_qn_vector.parse_to_parquet(
+        tmp_path / "x_QnVector.parquet", _here / "qn_oversample3.dat.gz", events_per_chunk=10
+    )
+    table = soft_reference.load_soft_reference(sidecar[0], {"v2_sp_alice": settings})
+    expected = json.loads((_here / "qn_oversample3_expected.json").read_text())
+    centers = 0.5 * (np.linspace(-5.2, 5.2, 105)[:-1] + np.linspace(-5.2, 5.2, 105)[1:])
+    for event_id in (1, 4):
+        row = table.row(event_id)
+        assert row is not None
+        reference = table.reference("v2_sp_alice", row)
+        assert reference is not None
+        event = expected["events"][str(event_id)]
+        count = np.asarray(event["count"])
+        q = np.asarray(event["q_cos"])[1] + 1j * np.asarray(event["q_sin"])[1]
+        cells = {
+            "a": (centers > 2.8) & (centers < 5.1),
+            "b": (centers > -3.6) & (centers < -1.7),
+            "c": np.abs(centers) < 0.8,
+        }
+        scale = count[cells["c"]].sum() / 3
+        for value, mask in zip(reference, cells.values(), strict=True):
+            np.testing.assert_allclose(value, q[mask].sum() / 3, rtol=1e-5, atol=1e-6 * scale)
+
+
+@pytest.mark.parametrize("sqrts", [2760, 5020])
+def test_shipped_configs_parse(sqrts: int) -> None:
+    """Every enabled Qn-reference and cumulant block of the shipped configs parses; ALICE SP uses V0A/V0C/TPC."""
+    yaml = pytest.importorskip("yaml")
+    config_path = _here.parents[2] / "config" / f"STAT_{sqrts}.yaml"
+    with config_path.open() as f:
+        hadron_correlation = yaml.safe_load(f)["hadron_correlation"]
+    sp = soft_reference.sp_observables(hadron_correlation)
+    cumulants = soft_reference.cumulant_observables(hadron_correlation)
+    for n in (2, 3, 4):
+        alice = sp[f"v{n}_sp_alice"]
+        assert (alice.harmonic, alice.window_a, alice.window_b) == (n, (2.8, 5.1), (-3.6, -1.7))
+        assert (alice.tracker_eta, alice.fixed_pairing, alice.eta_max) == (0.8, True, 0.8)
+    assert cumulants["v2_four_particle_cumulants_alice"].eta_max == 0.8
+
+
+def test_pairing_and_eta_range_settings() -> None:
+    """pairing: average (ALICE 2012), full (ATLAS full FCal), and |eta| slices of the particles (ATLAS PLB 707)."""
+    average = soft_reference.SPSettings.from_config("v2_ep_alice", {**_ALICE, "pairing": "average"})
+    assert (average.pairing, average.normalization, average.fixed_pairing) == ("average", "unit", False)
+    full = soft_reference.SPSettings.from_config("v3_ep_atlas", {**_ATLAS, "pairing": "full"})
+    assert (full.pairing, full.harmonic, full.window_a) == ("full", 3, (-4.9, -3.2))
+    with pytest.raises(ValueError, match="unknown pairing"):
+        soft_reference.SPSettings.from_config("v2_ep_atlas", {**_ATLAS, "pairing": "both"})
+    with pytest.raises(ValueError, match="needs a resolution_subevent"):
+        soft_reference.SPSettings.from_config("v2_ep_atlas", {**_ATLAS, "pairing": "average"})
+    with pytest.raises(ValueError, match="needs no resolution_subevent"):
+        soft_reference.SPSettings.from_config("v2_sp_alice", {**_ALICE, "pairing": "opposite"})
+    with pytest.raises(ValueError, match="two-subevent event-plane"):
+        soft_reference.SPSettings.from_config("v2_sp_atlas", {**_ATLAS, "pairing": "full"})
+
+    sliced = soft_reference.SPSettings.from_config(
+        "v2_ep_atlas_eta_1_2", {**_ATLAS, "associated_hadron": {"eta": [1.0, 2.0]}}
+    )
+    assert (sliced.eta_min, sliced.eta_max) == (1.0, 2.0)
+    pt, eta = np.full(5, 10.0), np.array([0.5, -1.0, 1.5, -1.99, 2.0])
+    selected = soft_reference.select_particles(pt, eta, np.full(5, 211), sliced)
+    assert selected.tolist() == [False, True, True, True, False]
+    with pytest.raises(ValueError, match="eta_min < eta_max"):
+        soft_reference.SPSettings.from_config("v2_ep_atlas", {**_ATLAS, "associated_hadron": {"eta": [2.0, 1.0]}})
+
+
+def test_full_vector_is_the_summed_windows(tmp_path: Path) -> None:
+    """With unit normalization, Q_full points along the sum of the raw window vectors."""
+    settings = soft_reference.SPSettings.from_config("v2_ep_atlas", {**_ATLAS, "pairing": "full"})
+    raw = attrs.evolve(settings, normalization="none")
+    sidecar = parse_qn_vector.parse_to_parquet(
+        tmp_path / "x_QnVector.parquet", _here / "qn_oversample3.dat.gz", events_per_chunk=10
+    )
+    table = soft_reference.load_soft_reference(sidecar[0], {"full": settings, "raw": raw})
+    for event_id in (1, 4):
+        row = table.row(event_id)
+        assert row is not None
+        q_a, q_b, _ = table.reference("raw", row)
+        q_full = table.full_vector("full", row)
+        assert abs(q_full) == pytest.approx(1.0)
+        assert np.angle(q_full) == pytest.approx(np.angle(q_a + q_b))
+
+
+def test_poi_species() -> None:
+    """associated_hadron.species selects charged hadrons (default) or neutral pions (PHENIX pi0 v2)."""
+    pi0 = soft_reference.SPSettings.from_config(
+        "v2_ep_phenix", {**_ATLAS, "associated_hadron": {"eta": 0.35, "species": "pi0"}}
+    )
+    charged = soft_reference.SPSettings.from_config("v2_ep_atlas", _ATLAS)
+    pt, eta, pid = np.full(4, 10.0), np.zeros(4), np.array([111, 211, -211, 22])
+    assert soft_reference.select_particles(pt, eta, pid, pi0).tolist() == [True, False, False, False]
+    assert soft_reference.select_particles(pt, eta, pid, charged).tolist() == [False, True, True, False]
+    with pytest.raises(ValueError, match=r"unknown associated_hadron\.species"):
+        soft_reference.SPSettings.from_config(
+            "v2_ep_atlas", {**_ATLAS, "associated_hadron": {"eta": 1, "species": "eta"}}
+        )
+
+
+def test_union_of_forward_ranges(tmp_path: Path) -> None:
+    """trigger_hadron.eta as a list of |eta| ranges (PHENIX RXN_in + MPC): Q of the union is the sum over the ranges."""
+    block = {**_ATLAS, "trigger_hadron": {"eta": [[3.1, 3.9], [1.5, 2.8]]}}
+    union = soft_reference.SPSettings.from_config("v2_sp_phenix", block)
+    assert (union.window_a, union.window_b, union.extra_ranges) == ((-2.8, -1.5), (1.5, 2.8), ((3.1, 3.9),))
+    inner = soft_reference.SPSettings.from_config("v2_sp_x", {**_ATLAS, "trigger_hadron": {"eta": [1.5, 2.8]}})
+    outer = soft_reference.SPSettings.from_config("v2_sp_y", {**_ATLAS, "trigger_hadron": {"eta": [3.1, 3.9]}})
+    sidecar = parse_qn_vector.parse_to_parquet(
+        tmp_path / "x_QnVector.parquet", _here / "qn_oversample3.dat.gz", events_per_chunk=10
+    )
+    table = soft_reference.load_soft_reference(sidecar[0], {"u": union, "i": inner, "o": outer})
+    for name in ("q_a", "q_b"):
+        np.testing.assert_allclose(
+            getattr(table.vectors["u"], name), getattr(table.vectors["i"], name) + getattr(table.vectors["o"], name)
+        )
+    with pytest.raises(ValueError, match="overlap"):
+        soft_reference.SPSettings.from_config(
+            "v2_sp_z", {**_ATLAS, "trigger_hadron": {"eta": [[1.5, 3.2], [3.1, 3.9]]}}
+        )
+    with pytest.raises(ValueError, match="mirrored windows"):
+        soft_reference.SPSettings.from_config(
+            "v2_sp_alice", {**_ALICE, "trigger_hadron": {"eta": [[2.8, 3.0], [3.2, 5.1]]}}
+        )
+
+
+def test_shipped_200_config_parses() -> None:
+    """STAT_200: PHENIX pi0 v2 with the RXN_in + MPC full plane, and STAR v2{4} at |eta| < 1.3."""
+    yaml = pytest.importorskip("yaml")
+    with (_here.parents[2] / "config" / "STAT_200.yaml").open() as f:
+        hadron_correlation = yaml.safe_load(f)["hadron_correlation"]
+    phenix = soft_reference.sp_observables(hadron_correlation)["v2_ep_pi0_phenix"]
+    assert (phenix.pairing, phenix.pids, phenix.eta_max) == ("full", (111,), 0.35)
+    assert (phenix.window_b, phenix.extra_ranges) == ((1.5, 2.8), ((3.1, 3.9),))
+    assert soft_reference.cumulant_observables(hadron_correlation)["v2_four_particle_cumulants_star"].eta_max == 1.3

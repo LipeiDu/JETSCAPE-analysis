@@ -610,7 +610,11 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
             - ``hadron_correlation_{name}[_holes]_eta_neg``: the particle terms of eta < 0 only, which use the
               other forward window's resolution
             - ``hadron_correlation_{name}_reference_ac`` and ``_reference_bc``: Re(Q_A Q_C*) and Re(Q_B Q_C*)
-        Q_A and Q_B are the negative- and positive-eta windows, Q_C the midrapidity subevent.
+        Q_A and Q_B are the negative- and positive-eta windows, Q_C the midrapidity subevent. With a
+        ``resolution_subevent`` (v2_sp_alice), every particle is correlated with A (V0A), B is V0C, and there
+        are no _eta_neg terms; v_n = <Re(u_n Q_A*)> / sqrt(<AB><AC>/<BC>). With ``pairing: average``
+        (v2_ep_alice) the particle column holds (t_A + t_B)/2 and _eta_neg holds t_B/2 of every particle; with
+        ``pairing: full`` (ATLAS full FCal) the particle column holds Re(u_n Q_full*), Q_full from A + B.
         Four-particle cumulant observables (e.g. v2_four_particle_cumulants_alice), against the midrapidity
         reference Q_n, Q_2n and multiplicity M (see :mod:`cumulant`):
             - ``hadron_correlation_{name}[_holes]``: [pT, Re(u_n Q_n*), quadruplet sum of <4'>] per hadron
@@ -658,14 +662,18 @@ class AnalyzeJetscapeEvents_STAT(analyze_events_base_STAT.AnalyzeJetscapeEvents_
                 selected = soft_reference.select_particles(pt, eta, pid, settings)
                 if not np.any(selected):
                     continue
-                terms = scalar_product.particle_terms(phi[selected], eta[selected], q_a, q_b, settings.harmonic)
+                q_full = self.soft_reference.full_vector(name, row) if settings.pairing == "full" else None
+                terms, second_mask, second = scalar_product.pairing_terms(
+                    phi[selected], eta[selected], q_a, q_b, settings.harmonic, settings.pairing, q_full
+                )
                 self.observable_dict_event[f"hadron_correlation_{name}{suffix}"] = [
                     [float(x), float(t)] for x, t in zip(pt[selected], terms, strict=True)
                 ]
-                negative = eta[selected] < 0
-                if q_c is not None and np.any(negative):
+                # Terms that take the resolution of B: eta < 0 with opposite pairing, t_B/2 with average
+                # pairing; none with fixed (ALICE 2018) or full-window pairing.
+                if q_c is not None and np.any(second_mask):
                     self.observable_dict_event[f"hadron_correlation_{name}{suffix}_eta_neg"] = [
-                        [float(x), float(t)] for x, t in zip(pt[selected][negative], terms[negative], strict=True)
+                        [float(x), float(t)] for x, t in zip(pt[selected][second_mask], second, strict=True)
                     ]
 
         self.fill_cumulant_observables(row, group, kinematics)
