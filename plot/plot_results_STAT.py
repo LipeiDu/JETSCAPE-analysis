@@ -202,6 +202,11 @@ class PlotResults(common_base.CommonBase):
             if "dijet_trigger_jet" in self.config:
                 self.plot_jet_observables(observable_type="dijet_trigger_jet")
 
+            # Hadron v_n (scalar product, event plane, cumulants). Like the two calls below, the method
+            # existed but was never invoked, so v_n was histogrammed and never plotted.
+            if "hadron_correlation" in self.config:
+                self.plot_hadron_correlation_observables(observable_type="hadron_correlation")
+
             # Semi-inclusive hadron+jet recoil observables (IAA_pt_alice, dphi_alice).
             # The method existed but was never invoked here, so these never plotted.
             if "hadron_trigger_chjet" in self.config:
@@ -228,6 +233,8 @@ class PlotResults(common_base.CommonBase):
         logger.info(f"\nPlot {observable_type} observables...")
 
         for observable, block in self.config[observable_type].items():
+            if not block.get("enabled", True):
+                continue
             for centrality_index, centrality in enumerate(block["centrality"]):
                 if "hepdata" not in block and "custom_data" not in block and "data" not in block:
                     continue
@@ -246,12 +253,15 @@ class PlotResults(common_base.CommonBase):
         logger.info(f"\nPlot {observable_type} observables...")
 
         for observable, block in self.config[observable_type].items():
+            if not block.get("enabled", True):
+                continue
             for centrality_index, centrality in enumerate(block["centrality"]):
                 if "hepdata" not in block and "custom_data" not in block and "data" not in block:
                     continue
 
                 # for hadron v_n
                 if plot_results_STAT_utils.is_flow_observable(observable):
+                    self.suffix = ""
                     self.init_observable(observable_type, observable, block, centrality, centrality_index)
                     # Histogram observable
                     self.plot_observable(observable_type, observable, centrality)
@@ -263,6 +273,8 @@ class PlotResults(common_base.CommonBase):
         logger.info(f"\nPlot {observable_type} observables...")
 
         for observable, block in self.config[observable_type].items():
+            if not block.get("enabled", True):
+                continue
             for centrality_index, centrality in enumerate(block["centrality"]):
                 if "hepdata" not in block and "custom_data" not in block and "data" not in block:
                     continue
@@ -795,6 +807,7 @@ class PlotResults(common_base.CommonBase):
                 "v3_sp_atlas",
                 "v4_sp_atlas",
                 "v2_sp_cms",
+                "v3_sp_cms",
                 "v2_sp_alice",
                 "v3_sp_alice",
                 "v4_sp_alice",
@@ -812,6 +825,8 @@ class PlotResults(common_base.CommonBase):
                 "v2_four_particle_cumulants_star",
                 "v2_four_particle_cumulants_alice",
                 "v2_four_particle_cumulants_cms",
+                "v2_two_particle_cumulants_star",
+                "v2_two_particle_cumulants_cms",
                 "dihadron_star",
             ]
         else:
@@ -1581,16 +1596,18 @@ class PlotResults(common_base.CommonBase):
         return out
 
     def _cumulant_vn(self, observable_type, observable, centrality):
-        """v_n{4}(pT) = -d{4}/(-c{4})^{3/4}, with and without hole subtraction, and hydro-jackknife errors.
+        """v_n{4}(pT) = -d{4}/(-c{4})^{3/4} or v_n{2}(pT) = <<2'>>/sqrt(<<2>>), with and without hole subtraction,
+        and hydro-jackknife errors.
 
-        Bins where v_n{4} or its jackknife error is undefined (c{4} >= 0 in the sample or a leave-one-out
-        sample, or no particles) are left empty.
+        Bins where the value or its jackknife error is undefined (c{4} >= 0 or <<2>> <= 0 in the sample or a
+        leave-one-out sample, or no particles) are left empty.
         """
+        order = soft_reference.cumulant_order(observable)
         prefix = f"h_{observable_type}_{observable}"
         h_reference = self.input_file.Get(f"{prefix}_reference_{centrality}")
         particles = self._cumulant_accumulators(prefix, centrality)
         if not h_reference or particles is None:
-            logger.warning(f"Missing v_n{{4}} accumulators for {observable} {centrality}")
+            logger.warning(f"Missing cumulant accumulators for {observable} {centrality}")
             return {}
         reference = {key: h_reference.GetBinContent(i) for i, key in enumerate(cumulant.REFERENCE_KEYS, start=1)}
         holes = self._cumulant_accumulators(f"{prefix}_holes", centrality)
@@ -1599,21 +1616,21 @@ class PlotResults(common_base.CommonBase):
         group_holes = self._cumulant_accumulators(f"{prefix}_holes", centrality, groups=True)
         results = {}
         for label, subtract in (("", True), ("_unsubtracted", False)):
-            result = cumulant.finalize(reference, particles, holes if subtract else None)
+            result = cumulant.finalize(reference, particles, holes if subtract else None, order=order)
             error = np.full_like(result.value, np.nan)
             if h_ref_groups and group_particles is not None:
                 ref_groups = np.array(
                     [[h_ref_groups.GetBinContent(j, g) for j in range(1, 5)] for g in range(1, h_ref_groups.GetNbinsY() + 1)]
                 )
-                jk = cumulant.jackknife(ref_groups, group_particles, group_holes if subtract else None)
+                jk = cumulant.jackknife(ref_groups, group_particles, group_holes if subtract else None, order=order)
                 error = jk.error
                 logger.info(f"{observable}{label} {centrality}: jackknife over {jk.n_groups} hydro groups")
             else:
-                logger.warning(f"{observable} {centrality}: no hydro jackknife groups; v_n{{4}} has no error")
+                logger.warning(f"{observable} {centrality}: no hydro jackknife groups; the cumulant v_n has no error")
             undefined = np.isfinite(result.value) & ~np.isfinite(error)
             if np.any(undefined):
                 logger.warning(
-                    f"{observable}{label} {centrality}: v_n{{4}} jackknife undefined in bins "
+                    f"{observable}{label} {centrality}: cumulant v_n jackknife undefined in bins "
                     f"{np.flatnonzero(undefined).tolist()}; left empty"
                 )
             results[label] = (np.where(np.isfinite(error), result.value, np.nan), error)
@@ -1627,7 +1644,7 @@ class PlotResults(common_base.CommonBase):
         h_num = self.input_file.Get(f"{prefix}_{centrality}")
         if soft_reference.is_cumulant_observable(observable):
             if not h_num:
-                logger.warning(f"Missing v_n{{4}} accumulators for {observable} {centrality}")
+                logger.warning(f"Missing cumulant accumulators for {observable} {centrality}")
                 return
             self._fill_vn_histograms(h_num, observable_type, observable, centrality, self._cumulant_vn(observable_type, observable, centrality))
             return
