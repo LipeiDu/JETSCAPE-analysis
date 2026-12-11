@@ -7,42 +7,54 @@ Synthetic events with known flow go through the production code path:
 
 and the plotter's v_n must recover the input flow within its jackknife errors.
 
+Observables: every v_n block of STAT_5020.yaml (ATLAS v2-v4 SP and EP, CMS v2-v3 SP, ALICE v2-v4 SP, ALICE and CMS
+v2{4}), the 2.76 TeV estimators of STAT_2760.yaml (ATLAS full-FCal EP v2-v4, renamed v<n>_ep_atlas_full; ATLAS
+|eta| slices; ALICE EP v2-v4, V0A/V0C average; CMS EP, three subevents; CMS v2{2}) and the 200 GeV ones of
+STAT_200.yaml (PHENIX pi0 EP; STAR v2{2}, v2{4}), all in one 5.02 TeV configuration (the analysis of these blocks does
+not depend on the energy). The blocks are copied as shipped; only centrality, pT range, bins and data change.
+
 The generator
 -------------
-Each hydro has a centrality, a flow class (soft v_2, v_3 drawn from two values, so v_n fluctuates between hydros),
-random planes Psi_2, Psi_3, and an oversampling K (2 or 3) shared by its task. Its soft reference is a JETSCAPE
-Qn-vector file: Poisson charged particles in each of the 104 eta cells (one pT cell; 2.5 times denser at |eta| < 1),
-with dN/dphi ~ 1 + 2 v_2 cos 2(phi - Psi_2) + 2 v_3 cos 3(phi - Psi_3), summed over K samples per event.
+Each hydro has a centrality, a flow class (soft v_2, v_3, v_4 drawn from two sets, so v_n fluctuates between
+hydros), random planes Psi_2, Psi_3, Psi_4, and an oversampling K (2 or 3) shared by its task. Its soft reference is a
+JETSCAPE Qn-vector file: Poisson charged particles in each of the 104 eta cells (one pT cell; 2.5 times denser at
+|eta| < 1), with dN/dphi ~ 1 + sum_n 2 v_n cos n(phi - Psi_n), summed over K samples per event.
 
 The hard particles of an event come with a pT-hat in [8, 200] GeV, sampled as dN/dln(pT-hat) ~ 1/pT-hat, and a
 generator weight w ~ pT-hat^-3 (four orders of magnitude). Their pT follows dN/dpT ~ 1/pT on [9, 32] GeV. A
-particle at transverse momentum pT carries
+charged hadron at transverse momentum pT and pseudorapidity eta carries
 
-    v_n^hard = kappa_n * s(pT) * h(pT-hat) * v_n^soft(hydro),   with the soft planes,
+    v_n^hard = kappa_n * s(pT) * h(pT-hat) * g(|eta|) * v_n^soft(hydro),   with the soft planes,
 
 so the weights change the answer: h rises from 1 to 2 with ln(pT-hat), and the hadron multiplicity too, and the
-unweighted mean of h is 21% above the weighted one. Holes (status -1) carry half of that flow in the opposite
-direction with 15% of the yield, so hole subtraction changes v_n by +26%. Charged hadrons at 2.5 < |eta| < 3.2 and
-neutral hadrons carry the opposite flow: selecting them would bias every observable. Hydros at centrality 4.5% and
-40.5% (just outside 5-10% and 30-40% under the analyzer's floor/ceil convention) carry large opposite hard flow:
+unweighted mean of h is 21% above the weighted one. g is 1, 0.8 and 0.6 at |eta| < 1, 1-2 and 2-2.5, so each
+acceptance and each |eta| slice has its own truth. pi0 at |eta| < 1 carry 0.7 times the charged flow (the PHENIX
+particles: a wrong species selection biases either side). Holes (status -1) carry half of that flow in the opposite
+direction with 15% of the yield, so hole subtraction changes v_n by +26%. Charged hadrons at 2.5 < |eta| < 3.2,
+photons and neutrons carry the opposite flow: selecting them would bias every observable. Hydros at centrality 4.5%
+and 40.5% (just outside 5-10% and 30-40% under the analyzer's floor/ceil convention) carry large opposite hard flow:
 including them would bias every result.
 
 The truth
 ---------
 With factorized flow and the soft multiplicity independent of the flow class, every estimator converges to
 
-    v_n(pT bin) = kappa_n S_bin H F_obs * (1 - f r) / (1 - f)
+    v_n(pT bin) = kappa_n S_bin H G F_obs * (1 - f r) / (1 - f)
 
-with S_bin the spectrum-weighted mean of s(pT) in the bin, H the weight- and yield-weighted mean of h(pT-hat), f = 0.15
-and r = -0.5 the hole yield fraction and relative flow, and F_obs the soft factor of each method:
+with S_bin the spectrum-weighted mean of s(pT) in the bin, H the weight- and yield-weighted mean of h(pT-hat), G the
+yield-weighted mean of g over the acceptance (0.7 for pi0), f = 0.15 and r = -0.5 the hole yield fraction and
+relative flow, and F_obs the soft factor of each estimator, averaged over the hydro population (the two flow classes
+equally likely, K with the realized fraction of hydros of each centrality class). With R_X = <cos n(Psi_X - Psi)> the
+resolution of window X for each (class, K), from a Poisson multiplicity, and <xy> = <R_X R_Y>:
 
-- scalar product (ATLAS, CMS three subevents, ALICE V0A/V0C/TPC): sqrt(<v^2>)
-- event plane (unit Q vectors): <v R> / sqrt(<R^2>), R = <cos n(Psi_window - Psi)> of each (class, K), from the
-  resolution of a window of Poisson multiplicity
+- scalar product (all), v{2}: sqrt(<v^2>)
+- event plane, opposite half (ATLAS 5.02, |eta| slices): <v R_A> / sqrt(<ab>)
+- event plane, three subevents (CMS 2.76; ALICE 2.76, V0A/V0C average):
+  [<v R_A> / sqrt(<ab><ac>/<bc>) + <v R_B> / sqrt(<ab><bc>/<ac>)] / 2
+- event plane, full window (ATLAS 2.76 full FCal, PHENIX RXN+MPC): <v R_A+B> / R(sqrt(2) chi_sub), R(chi_sub) = sqrt(<ab>)
 - four-particle cumulant: (2<v^2>^2 - <v^4>)^(1/4)
 
-with averages over the hydro population: the two flow classes equally likely, and K with the realized fraction of
-hydros of each centrality class.
+The event-plane formulas agree with a direct simulation of the generator's soft events to its 0.5% precision.
 
 Run ``python tests/test_vn_closure.py --seeds 1 2 3 ...`` for a coverage study over independent samples.
 
@@ -53,6 +65,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
 import json
 import logging
 import os
@@ -72,56 +85,87 @@ logger = logging.getLogger(__name__)
 # Generator settings
 # ---------------------------------------------------------------------------------------------------------------
 SQRTS = 5020
+HARMONICS = (2, 3, 4)
 # Centrality classes of the test, with the hydro centrality value written to the event headers (the analyzer takes
 # [floor, ceil] of it), the soft dN/deta per oversampled event (times MIDRAPIDITY_BOOST at |eta| < 1, the reference of
-# the cumulants), and the two soft flow values of each harmonic.
+# the cumulants), and the two soft flow values of each harmonic (a hydro takes the first or the second of all three).
 CLASSES = {
-    (5, 10): {"center": 7.5, "dndeta": 300.0, "v": {2: (0.04, 0.06), 3: (0.02, 0.03)}},
-    (30, 40): {"center": 35.5, "dndeta": 120.0, "v": {2: (0.07, 0.10), 3: (0.025, 0.035)}},
+    (5, 10): {"center": 7.5, "dndeta": 300.0, "v": {2: (0.04, 0.06), 3: (0.04, 0.055), 4: (0.03, 0.04)}},
+    (30, 40): {"center": 35.5, "dndeta": 120.0, "v": {2: (0.07, 0.10), 3: (0.05, 0.07), 4: (0.04, 0.05)}},
 }
 MIDRAPIDITY_BOOST = 2.5
 # Hydros just outside the classes ([4, 5] and [40, 41]): large opposite hard flow, must never enter a result.
 OUTSIDE = (4.5, 40.5)
-OUTSIDE_SOFT = {"dndeta": 200.0, "v": {2: (0.09,), 3: (0.04,)}}
+OUTSIDE_SOFT = {"dndeta": 200.0, "v": {2: (0.09,), 3: (0.06,), 4: (0.045,)}}
 OUTSIDE_KAPPA_SIGN = -1.0
 OVERSAMPLING = (2, 3)
 
-# Largest hard flow: 2 (|v_2| + |v_3|) = 0.98 (in-class) and 0.93 (outside), so dN/dphi stays positive.
-KAPPA = {2: 2.0, 3: 1.3}
+# Hard flow over soft flow. The soft v3 and v4 are large (better resolution), the kappas small: the largest hard
+# flow has 2 (|v_2| + |v_3| + |v_4|) = 0.99 (in-class) and 0.88 (outside), so dN/dphi stays positive.
+KAPPA = {2: 1.7, 3: 0.6, 4: 0.7}
 PT_RANGE = (9.0, 32.0)  # hard-particle spectrum dN/dpT ~ 1/pT on this range
 PTHAT_RANGE = (8.0, 200.0)
 # pT-hat sampled as dN/dln(pT-hat) ~ pT-hat^-PTHAT_SAMPLING_POWER, weighted by w ~ pT-hat^-WEIGHT_POWER: the weighted
-# distribution falls as pT-hat^-4, the weights span (200/8)^3 ~ 1.6e4, and 40% of the hadrons are effective.
+# distribution falls as pT-hat^-4, the weights span (200/8)^3 ~ 1.6e4, and 46% of the events are effective.
 PTHAT_SAMPLING_POWER = 1.0
 WEIGHT_POWER = 3.0
 WEIGHT_SCALE = 5.0
 POI_PER_EVENT = 48.0  # mean charged hadrons per event at the lowest pT-hat (all eta)
-NEUTRAL_PER_EVENT = 3.0
-# Holes: 15% of the yield, with half the flow in the opposite direction (a larger hole effect for less hole noise)
+# Charged hadrons: (|eta| from, to, fraction, flow multiplier). The flow falls with |eta|, so every acceptance and
+# every |eta| slice has its own truth; the last region lies outside every POI acceptance and carries opposite flow.
+ETA_REGIONS = ((0.0, 1.0, 0.45, 1.0), (1.0, 2.0, 0.28, 0.8), (2.0, 2.5, 0.12, 0.6), (2.5, 3.2, 0.15, -1.0))
+# pi0 (the PHENIX particles of interest): |eta| < 1, with PI0_FLOW times the flow of the charged hadrons there, so
+# taking charged hadrons for pi0 (or the reverse) biases the result
+PI0_PER_EVENT = 20.0
+PI0_ETA = 1.0
+PI0_FLOW = 0.7
+NEUTRAL_PER_EVENT = 3.0  # photons and neutrons at |eta| < 2.5, opposite flow: never particles of interest
+# Holes: 15% of the yield of each species, with half the flow in the opposite direction
 HOLE_FRACTION = 0.15
 HOLE_FLOW = -0.5
-# eta of hard particles: |eta| < 1 (45%), 1-2.5 (40%), 2.5-3.2 (15%, opposite flow: outside every POI acceptance)
-ETA_REGIONS = ((0.0, 1.0, 0.45), (1.0, 2.5, 0.40), (2.5, 3.2, 0.15))
 CHARGED_PIDS = (211, 321, 2212)
-NEUTRAL_PIDS = (111, 22, 2112)
+PI0_PID = 111
+NEUTRAL_PIDS = (22, 2112)
 MASS = {211: 0.13957, 321: 0.49368, 2212: 0.93827, 111: 0.13498, 22: 0.0, 2112: 0.93957}
 
-# Analysis settings of the test, applied to the shipped blocks
-OBSERVABLES = (
-    "v2_sp_atlas",
-    "v3_sp_atlas",
-    "v2_ep_atlas",
-    "v3_ep_atlas",
-    "v2_sp_cms",
-    "v2_sp_alice",
-    "v2_four_particle_cumulants_alice",
-    "v2_four_particle_cumulants_cms",
-)
+# Observables of the test: the shipped block (configuration, name), the estimator the truth follows, the particles of
+# interest (|eta| range, species), and the soft windows the resolution needs (signed eta ranges). The blocks keep
+# their shipped names (the plotter recognizes hadron observables by name). The 2.76 TeV and 200 GeV blocks run in the
+# 5.02 TeV configuration (their analysis does not depend on the energy), except the 2.76 TeV full-FCal ATLAS event
+# plane, v<n>_ep_atlas there as in the 5.02 TeV configuration: it runs on the same events in a second pass with the
+# 2.76 TeV configuration ("config"), and is called v<n>_ep_atlas_full in the test.
+FCAL = {"a": ((-4.9, -3.2),), "b": ((3.2, 4.9),)}
+HF = {"a": ((-5.0, -3.0),), "b": ((3.0, 5.0),), "c": ((-0.8, 0.8),)}
+V0 = {"a": ((2.8, 5.1),), "b": ((-3.7, -1.7),), "c": ((-0.8, 0.8),)}
+RXN_MPC = {"a": ((-2.8, -1.5), (-3.9, -3.1)), "b": ((1.5, 2.8), (3.1, 3.9))}
+OBSERVABLES = {
+    # 5.02 TeV
+    **{f"v{n}_sp_atlas": {"source": (5020, f"v{n}_sp_atlas"), "method": "sp", "eta": (0.0, 2.5)} for n in HARMONICS},
+    **{f"v{n}_ep_atlas": {"source": (5020, f"v{n}_ep_atlas"), "method": "ep", "eta": (0.0, 2.5), "windows": FCAL} for n in HARMONICS},
+    **{f"v{n}_sp_cms": {"source": (5020, f"v{n}_sp_cms"), "method": "sp", "eta": (0.0, 1.0)} for n in (2, 3)},
+    **{f"v{n}_sp_alice": {"source": (5020, f"v{n}_sp_alice"), "method": "sp", "eta": (0.0, 0.8)} for n in HARMONICS},
+    "v2_four_particle_cumulants_alice": {"source": (5020, "v2_four_particle_cumulants_alice"), "method": "c4", "eta": (0.0, 0.8)},
+    "v2_four_particle_cumulants_cms": {"source": (5020, "v2_four_particle_cumulants_cms"), "method": "c4", "eta": (0.0, 1.0)},
+    # 2.76 TeV
+    **{f"v{n}_ep_atlas_full": {"source": (2760, f"v{n}_ep_atlas"), "config": 2760, "method": "ep_full", "eta": (0.0, 2.5), "windows": FCAL} for n in HARMONICS},
+    "v2_ep_atlas_eta_0_1": {"source": (2760, "v2_ep_atlas_eta_0_1"), "method": "ep", "eta": (0.0, 1.0), "windows": FCAL},
+    "v2_ep_atlas_eta_1_2": {"source": (2760, "v2_ep_atlas_eta_1_2"), "method": "ep", "eta": (1.0, 2.0), "windows": FCAL},
+    "v2_ep_atlas_eta_2_2p5": {"source": (2760, "v2_ep_atlas_eta_2_2p5"), "method": "ep", "eta": (2.0, 2.5), "windows": FCAL},
+    **{f"v{n}_ep_alice": {"source": (2760, f"v{n}_ep_alice"), "method": "ep3", "eta": (0.0, 0.8), "windows": V0} for n in HARMONICS},
+    "v2_ep_cms": {"source": (2760, "v2_ep_cms"), "method": "ep3", "eta": (0.0, 0.8), "windows": HF},
+    "v2_two_particle_cumulants_cms": {"source": (2760, "v2_two_particle_cumulants_cms"), "method": "c2", "eta": (0.0, 0.8)},
+    # 200 GeV
+    "v2_ep_pi0_phenix": {"source": (200, "v2_ep_pi0_phenix"), "method": "ep_full", "eta": (0.0, 0.35), "species": "pi0", "windows": RXN_MPC},
+    "v2_four_particle_cumulants_star": {"source": (200, "v2_four_particle_cumulants_star"), "method": "c4", "eta": (0.0, 1.3)},
+    "v2_two_particle_cumulants_star": {"source": (200, "v2_two_particle_cumulants_star"), "method": "c2", "eta": (0.0, 1.3)},
+}
+CONFIGS = sorted({spec.get("config", SQRTS) for spec in OBSERVABLES.values()}, reverse=True)
 BINS = [10.0, 14.0, 20.0, 30.0]
 QN_GRID = {"pTmin": 0, "pTmax": 6, "NpT": 1, "rapmin": -5.2, "rapmax": 5.2, "Nrap": 104, "Norder": 5}
 CELL = 0.1
 N_HARMONICS_WRITTEN = QN_GRID["Norder"] - 1
-ETA_CENTERS = QN_GRID["rapmin"] + (np.arange(QN_GRID["Nrap"]) + 0.5) * CELL
+ETA_EDGES = QN_GRID["rapmin"] + np.arange(QN_GRID["Nrap"] + 1) * CELL
+ETA_CENTERS = 0.5 * (ETA_EDGES[:-1] + ETA_EDGES[1:])
 CELL_MULTIPLICITY = np.where(np.abs(ETA_CENTERS) < 1.0, MIDRAPIDITY_BOOST, 1.0)  # relative dN/deta per cell
 
 
@@ -177,12 +221,32 @@ def resolution(chi):
     return np.sqrt(np.pi) / 2 * np.asarray(chi) * np.exp(-x) * (_bessel_i(0, x) + _bessel_i(1, x))
 
 
+def inverse_resolution(r: float) -> float:
+    """chi with resolution(chi) = r, by bisection (resolution rises from 0 to 1)."""
+    lo, hi = 0.0, 1.0
+    while resolution(hi) < r:
+        hi *= 2
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if resolution(mid) < r else (lo, mid)
+    return 0.5 * (lo + hi)
+
+
 def mean_resolution(v: float, mean_multiplicity: float) -> float:
     """Resolution averaged over a Poisson window multiplicity."""
     m = np.arange(max(0, int(mean_multiplicity - 12 * np.sqrt(mean_multiplicity))), int(mean_multiplicity + 12 * np.sqrt(mean_multiplicity)) + 1)
     log_p = m * np.log(mean_multiplicity) - mean_multiplicity - np.array([np.sum(np.log(np.arange(1, k + 1))) for k in m])
     p = np.exp(log_p)
     return float(np.sum(p * resolution(v * np.sqrt(m))) / np.sum(p))
+
+
+def window_multiplicity(ranges, dndeta: float, oversampling: int) -> float:
+    """Mean soft count of a window (signed eta ranges on Qn cell edges) in one event."""
+    lo, hi = ETA_EDGES[:-1], ETA_EDGES[1:]
+    mask = np.zeros(len(lo), dtype=bool)
+    for a, b in ranges:
+        mask |= (lo > a - 1e-6) & (hi < b + 1e-6)
+    return float(oversampling * dndeta * CELL * CELL_MULTIPLICITY[mask].sum())
 
 
 def spectrum_factor(lo: float, hi: float) -> float:
@@ -202,33 +266,62 @@ def pthat_factor(weighted: bool = True) -> float:
     return float(np.sum(density * h_of_pthat(pthat)) / np.sum(density))
 
 
-def window_cells(lo: float, hi: float) -> int:
-    return round((hi - lo) / CELL)
+def acceptance_factor(eta: tuple[float, float], species: str = "charged") -> float:
+    """Yield-weighted mean flow multiplier of the particles of interest at eta[0] <= |eta| < eta[1]."""
+    if species == "pi0":
+        assert eta[1] <= PI0_ETA
+        return PI0_FLOW
+    num = den = 0.0
+    for lo, hi, fraction, multiplier in ETA_REGIONS:
+        density = fraction / (hi - lo) * max(0.0, min(hi, eta[1]) - max(lo, eta[0]))
+        num += density * multiplier
+        den += density
+    return num / den
+
+
+def _population(centrality, harmonic: int, k_fractions: dict | None):
+    """(probability, soft v_n, K) over the hydros of a class: the two flow values equally likely, K at its fraction."""
+    values = CLASSES[centrality]["v"][harmonic]
+    fractions = k_fractions or {k: 1 / len(OVERSAMPLING) for k in OVERSAMPLING}
+    return [(p / len(values), v, k) for v in values for k, p in fractions.items() if p > 0]
 
 
 def soft_factor(observable: str, centrality: tuple[int, int], k_fractions: dict | None = None) -> float:
-    """Soft factor F_obs of the truth. k_fractions: fraction of the class's hydros at each oversampling K (the K of a
-    task is fixed by the test layout, so the event-plane resolution mix is too); default equal fractions."""
+    """Soft factor F of the truth: what the observable's estimator gives for hard flow proportional to the soft flow
+    of each hydro. k_fractions: fraction of the class's hydros at each oversampling K (fixed per task by the layout);
+    default equal fractions."""
+    spec = OBSERVABLES[observable]
+    method = spec["method"]
     harmonic = int(observable[1])
-    settings = CLASSES[centrality]
-    values = np.array(settings["v"][harmonic])
-    if "_sp_" in observable:
+    values = np.array(CLASSES[centrality]["v"][harmonic])
+    if method in ("sp", "c2"):
         return float(np.sqrt(np.mean(values**2)))
-    if "four_particle" in observable:
+    if method == "c4":
         return float((2 * np.mean(values**2) ** 2 - np.mean(values**4)) ** 0.25)
-    if "_ep_atlas" in observable:
-        # Opposite FCal half, 3.2 < |eta| < 4.9: 17 cells; mean count K dN/deta per unit eta
-        cells = window_cells(3.2, 4.9)  # all at multiplicity 1 (CELL_MULTIPLICITY)
-        fractions = k_fractions or {k: 1 / len(OVERSAMPLING) for k in OVERSAMPLING}
-        terms = [
-            (p / len(values), v, mean_resolution(v, k * settings["dndeta"] * CELL * cells))
-            for v in values
-            for k, p in fractions.items()
-            if p > 0
-        ]
-        num = sum(p * v * r for p, v, r in terms)
-        den = np.sqrt(sum(p * r * r for p, _, r in terms))
-        return float(num / den)
+    dndeta = CLASSES[centrality]["dndeta"]
+    windows = spec["windows"]
+    terms = []
+    for p, v, k in _population(centrality, harmonic, k_fractions):
+        r = {w: mean_resolution(v, window_multiplicity(ranges, dndeta, k)) for w, ranges in windows.items()}
+        if method == "ep_full":
+            r["full"] = mean_resolution(v, window_multiplicity(windows["a"] + windows["b"], dndeta, k))
+        terms.append((p, v, r))
+
+    def mean(f):
+        return sum(p * f(v, r) for p, v, r in terms)
+
+    ab = mean(lambda v, r: r["a"] * r["b"])
+    if method == "ep":
+        # Opposite half, two-subevent resolution sqrt<cos n(Psi_A - Psi_B)> (mirrored windows: A and B alike)
+        return float(mean(lambda v, r: v * r["a"]) / np.sqrt(ab))
+    if method == "ep3":
+        # Three subevents: particles correlated with A take sqrt(<ab><ac>/<bc>), with B sqrt(<ab><bc>/<ac>); half each
+        # (opposite pairing: eta >= 0 with A; average pairing: (A + B) / 2 for every particle)
+        ac, bc = mean(lambda v, r: r["a"] * r["c"]), mean(lambda v, r: r["b"] * r["c"])
+        return float(0.5 * (mean(lambda v, r: v * r["a"]) / np.sqrt(ab * ac / bc) + mean(lambda v, r: v * r["b"]) / np.sqrt(ab * bc / ac)))
+    if method == "ep_full":
+        # Plane of A + B, corrected by R(sqrt(2) chi_sub) with R(chi_sub) = sqrt<cos n(Psi_A - Psi_B)>
+        return float(mean(lambda v, r: v * r["full"]) / resolution(np.sqrt(2) * inverse_resolution(np.sqrt(ab))))
     msg = f"No truth for {observable}"
     raise ValueError(msg)
 
@@ -245,29 +338,36 @@ def truth(
     k_fractions: dict | None = None,
 ) -> np.ndarray:
     """Expected v_n per pT bin of an observable (k_fractions: see soft_factor)."""
+    spec = OBSERVABLES[observable]
     harmonic = int(observable[1])
     bins = np.array(BINS)
     pt_part = np.array([spectrum_factor(lo, hi) for lo, hi in zip(bins[:-1], bins[1:], strict=True)])
     return (
-        KAPPA[harmonic] * pt_part * pthat_factor(weighted) * soft_factor(observable, centrality, k_fractions) * hole_factor(subtracted)
+        KAPPA[harmonic]
+        * pt_part
+        * pthat_factor(weighted)
+        * acceptance_factor(spec["eta"], spec.get("species", "charged"))
+        * soft_factor(observable, centrality, k_fractions)
+        * hole_factor(subtracted)
     )
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # Event generation
 # ---------------------------------------------------------------------------------------------------------------
-def _sample_phi(rng, v2, v3, psi2, psi3):
-    """Azimuths from 1 + 2 v2 cos 2(phi - psi2) + 2 v3 cos 3(phi - psi3), per particle (v2, v3 broadcast)."""
-    v2, v3 = np.broadcast_arrays(np.asarray(v2, dtype=np.float64), np.asarray(v3, dtype=np.float64))
-    n = v2.size
-    phi = np.empty(n)
-    todo = np.arange(n)
+def _sample_phi(rng, v, psi):
+    """Azimuths from 1 + sum_n 2 v_n cos n(phi - psi_n), per particle (v: {n: array}, broadcast)."""
+    arrays = np.broadcast_arrays(*(np.asarray(v[n], dtype=np.float64) for n in HARMONICS))
+    v = dict(zip(HARMONICS, arrays, strict=True))
+    size = arrays[0].size
+    phi = np.empty(size)
+    todo = np.arange(size)
+    envelope = 1 + 2 * sum(np.abs(v[n]) for n in HARMONICS)
+    assert np.all(envelope < 2), "flow too large: dN/dphi must stay positive"
     while todo.size:
         candidate = rng.uniform(0, 2 * np.pi, todo.size)
-        envelope = 1 + 2 * (np.abs(v2[todo]) + np.abs(v3[todo]))
-        assert np.all(envelope < 3), "flow too large: dN/dphi must stay positive"
-        density = 1 + 2 * v2[todo] * np.cos(2 * (candidate - psi2)) + 2 * v3[todo] * np.cos(3 * (candidate - psi3))
-        accept = rng.uniform(0, envelope) < density
+        density = 1 + sum(2 * v[n][todo] * np.cos(n * (candidate - psi[n])) for n in HARMONICS)
+        accept = rng.uniform(0, envelope[todo]) < density
         phi[todo[accept]] = candidate[accept]
         todo = todo[~accept]
     return phi
@@ -283,7 +383,7 @@ def make_hydros(rng, n_per_class: int, n_outside: int) -> list[dict]:
                     "centrality": centrality,
                     "center": settings["center"],
                     "dndeta": settings["dndeta"],
-                    "v": {n: settings["v"][n][k] for n in (2, 3)},
+                    "v": {n: settings["v"][n][k] for n in HARMONICS},
                     "kappa_sign": 1.0,
                 }
             )
@@ -293,25 +393,25 @@ def make_hydros(rng, n_per_class: int, n_outside: int) -> list[dict]:
                 "centrality": None,
                 "center": OUTSIDE[i % len(OUTSIDE)],
                 "dndeta": OUTSIDE_SOFT["dndeta"],
-                "v": {n: OUTSIDE_SOFT["v"][n][0] for n in (2, 3)},
+                "v": {n: OUTSIDE_SOFT["v"][n][0] for n in HARMONICS},
                 "kappa_sign": OUTSIDE_KAPPA_SIGN,
             }
         )
     order = rng.permutation(len(hydros))
     hydros = [hydros[i] for i in order]
     for hydro in hydros:
-        hydro["psi"] = {n: rng.uniform(0, 2 * np.pi / n) for n in (2, 3)}
+        hydro["psi"] = {n: rng.uniform(0, 2 * np.pi / n) for n in HARMONICS}
     return hydros
 
 
 _PHI_GRID = np.linspace(0.0, 2 * np.pi, 8193)
 
 
-def _sample_phi_common(rng, n, v2, v3, psi2, psi3):
+def _sample_phi_common(rng, n, v, psi):
     """n azimuths with common flow, by inverting the tabulated cumulative distribution (piecewise linear on 8192
     intervals: the sampled v_n are exact to ~1e-7)."""
     g = _PHI_GRID
-    cdf = g + v2 * (np.sin(2 * (g - psi2)) + np.sin(2 * psi2)) + 2 * v3 / 3 * (np.sin(3 * (g - psi3)) + np.sin(3 * psi3))
+    cdf = g + sum(2 * v[m] / m * (np.sin(m * (g - psi[m])) + np.sin(m * psi[m])) for m in HARMONICS)
     return np.interp(rng.uniform(0.0, 2 * np.pi, n), cdf, g)
 
 
@@ -319,7 +419,7 @@ def _soft_event(rng, hydro, oversampling):
     """Per-cell count and sum of cos(n phi), sin(n phi) (n = 1..N_HARMONICS_WRITTEN) of one event's soft sample."""
     n_cells = QN_GRID["Nrap"]
     counts = rng.poisson(oversampling * hydro["dndeta"] * CELL * CELL_MULTIPLICITY)
-    phi = _sample_phi_common(rng, int(counts.sum()), hydro["v"][2], hydro["v"][3], hydro["psi"][2], hydro["psi"][3])
+    phi = _sample_phi_common(rng, int(counts.sum()), hydro["v"], hydro["psi"])
     cell = np.repeat(np.arange(n_cells), counts)
     z = np.exp(1j * phi)
     powers = [z]
@@ -330,30 +430,42 @@ def _soft_event(rng, hydro, oversampling):
     return counts, q_cos, q_sin
 
 
+def _flowing(rng, hydro, pthat, pt, multiplier):
+    """Azimuths with v_n = kappa_n s(pT) h(pT-hat) v_n^soft times the multiplier (per particle), the soft planes."""
+    scale = multiplier * hydro["kappa_sign"] * s_of_pt(pt) * h_of_pthat(pthat)
+    return _sample_phi(rng, {n: KAPPA[n] * scale * hydro["v"][n] for n in HARMONICS}, hydro["psi"])
+
+
 def _hard_particles(rng, hydro, pthat, mean_count, flow_scale):
-    """Hard particles of one class (shower or holes): pT, eta, phi, pid."""
+    """Charged hadrons (shower, or holes with flow_scale = HOLE_FLOW): pT, eta, phi, pid."""
     n = rng.poisson(mean_count * u_of_pthat(pthat))
     pt = np.exp(rng.uniform(np.log(PT_RANGE[0]), np.log(PT_RANGE[1]), n))
     region = rng.choice(len(ETA_REGIONS), n, p=[r[2] for r in ETA_REGIONS])
     lo = np.array([r[0] for r in ETA_REGIONS])[region]
     hi = np.array([r[1] for r in ETA_REGIONS])[region]
     eta = rng.uniform(lo, hi) * rng.choice((-1.0, 1.0), n)
-    # Particles outside every POI acceptance carry the opposite flow
-    sign = np.where(region == len(ETA_REGIONS) - 1, -1.0, 1.0) * hydro["kappa_sign"]
-    scale = flow_scale * sign * s_of_pt(pt) * h_of_pthat(pthat)
-    phi = _sample_phi(rng, KAPPA[2] * scale * hydro["v"][2], KAPPA[3] * scale * hydro["v"][3], hydro["psi"][2], hydro["psi"][3])
+    multiplier = flow_scale * np.array([r[3] for r in ETA_REGIONS])[region]
+    phi = _flowing(rng, hydro, pthat, pt, multiplier)
     pid = rng.choice(CHARGED_PIDS, n) * rng.choice((-1, 1), n)
     return pt, eta, phi, pid
 
 
+def _pi0_particles(rng, hydro, pthat, mean_count, flow_scale):
+    """pi0 (shower, or holes): |eta| < PI0_ETA, PI0_FLOW times the charged-hadron flow there."""
+    n = rng.poisson(mean_count * u_of_pthat(pthat))
+    pt = np.exp(rng.uniform(np.log(PT_RANGE[0]), np.log(PT_RANGE[1]), n))
+    eta = rng.uniform(-PI0_ETA, PI0_ETA, n)
+    phi = _flowing(rng, hydro, pthat, pt, flow_scale * PI0_FLOW)
+    return pt, eta, phi, np.full(n, PI0_PID)
+
+
 def _neutral_particles(rng, hydro, pthat):
+    """Photons and neutrons with the opposite flow: no observable may select them."""
     n = rng.poisson(NEUTRAL_PER_EVENT)
     pt = np.exp(rng.uniform(np.log(PT_RANGE[0]), np.log(PT_RANGE[1]), n))
     eta = rng.uniform(-2.5, 2.5, n)
-    scale = -hydro["kappa_sign"] * s_of_pt(pt) * h_of_pthat(pthat)
-    phi = _sample_phi(rng, KAPPA[2] * scale * hydro["v"][2], KAPPA[3] * scale * hydro["v"][3], hydro["psi"][2], hydro["psi"][3])
-    pid = rng.choice(NEUTRAL_PIDS, n)
-    return pt, eta, phi, pid
+    phi = _flowing(rng, hydro, pthat, pt, -1.0)
+    return pt, eta, phi, rng.choice(NEUTRAL_PIDS, n)
 
 
 def _particle_lines(start, pt, eta, phi, pid, status):
@@ -383,12 +495,16 @@ def write_task(rng, directory: Path, stem: str, hydros: list[dict], n_reuse_hydr
             event_id += 1
             pthat = sample_pthat(rng)
             weight = float(weight_of_pthat(pthat))
-            shower = _hard_particles(rng, hydro, pthat, POI_PER_EVENT, 1.0)
-            neutral = _neutral_particles(rng, hydro, pthat)
-            holes = _hard_particles(rng, hydro, pthat, HOLE_FRACTION * POI_PER_EVENT, HOLE_FLOW)
-            lines = _particle_lines(0, *shower, status=0)
-            lines += _particle_lines(len(lines), *neutral, status=0)
-            lines += _particle_lines(len(lines), *holes, status=-1)
+            particles = [
+                (_hard_particles(rng, hydro, pthat, POI_PER_EVENT, 1.0), 0),
+                (_pi0_particles(rng, hydro, pthat, PI0_PER_EVENT, 1.0), 0),
+                (_neutral_particles(rng, hydro, pthat), 0),
+                (_hard_particles(rng, hydro, pthat, HOLE_FRACTION * POI_PER_EVENT, HOLE_FLOW), -1),
+                (_pi0_particles(rng, hydro, pthat, HOLE_FRACTION * PI0_PER_EVENT, HOLE_FLOW), -1),
+            ]
+            lines = []
+            for kinematics, status in particles:
+                lines += _particle_lines(len(lines), *kinematics, status=status)
             hadron_lines.append(
                 f"#\tEvent\t{event_id}\tweight\t{weight:.9g}\tEPangle\t0\tN_hadrons\t{len(lines)}"
                 f"\tcentrality\t{hydro['center']}\tpt_hat\t{pthat:.9g}"
@@ -416,11 +532,18 @@ def write_task(rng, directory: Path, stem: str, hydros: list[dict], n_reuse_hydr
 # ---------------------------------------------------------------------------------------------------------------
 # Pipeline
 # ---------------------------------------------------------------------------------------------------------------
-def write_config(path: Path, data_dir: Path, k_fractions: dict) -> None:
-    """STAT_5020.yaml with only the tested v_n blocks enabled, on the test binning, against a data table that holds
-    the truth (so the plotter's ratio must be 1)."""
-    with (REPO / "config" / f"STAT_{SQRTS}.yaml").open() as f:
-        config = yaml.safe_load(f)
+def write_config(path: Path, data_dir: Path, k_fractions: dict, config_sqrts: int = SQRTS) -> None:
+    """STAT_<config_sqrts>.yaml with only the tested v_n blocks of that pass enabled (2.76 TeV and 200 GeV blocks
+    copied in from their configurations), on the test binning, against a data table that holds the truth (so the
+    plotter's ratio must be 1). Each block's particles of interest must be the ones the truth assumes."""
+    sources = {}
+    for sqrts in sorted({spec["source"][0] for spec in OBSERVABLES.values()}):
+        with (REPO / "config" / f"STAT_{sqrts}.yaml").open() as f:
+            sources[sqrts] = yaml.safe_load(f)
+    if config_sqrts not in sources:
+        with (REPO / "config" / f"STAT_{config_sqrts}.yaml").open() as f:
+            sources[config_sqrts] = yaml.safe_load(f)
+    config = copy.deepcopy(sources[config_sqrts])
     for value in config.values():
         if isinstance(value, dict):
             for block in value.values():
@@ -428,12 +551,22 @@ def write_config(path: Path, data_dir: Path, k_fractions: dict) -> None:
                     block["enabled"] = False
     config["do_event_outlier_rejection"] = False
     centralities = [list(c) for c in CLASSES]
-    for name in OBSERVABLES:
-        block = config["hadron_correlation"][name]
+    for name, spec in OBSERVABLES.items():
+        if spec.get("config", SQRTS) != config_sqrts:
+            continue
+        sqrts, source_name = spec["source"]
+        if sqrts != config_sqrts:
+            assert source_name not in config["hadron_correlation"], f"{source_name} would replace a {config_sqrts} block"
+        block = copy.deepcopy(sources[sqrts]["hadron_correlation"][source_name])
+        eta = block["associated_hadron"]["eta"]
+        eta = (0.0, float(eta)) if not isinstance(eta, list) else tuple(float(x) for x in eta)
+        assert eta == spec["eta"], f"{name}: block eta {eta}, truth assumes {spec['eta']}"
+        assert block["associated_hadron"].get("species", "charged") == spec.get("species", "charged"), name
         for key in ("data", "hepdata"):
             block.pop(key, None)
         block.update(enabled=True, centrality=centralities, pt=[BINS[0], BINS[-1]], bins=BINS, custom_data="truth.yaml")
-        table = data_dir / f"STAT/{SQRTS}/hadron_correlation/{name}"
+        config["hadron_correlation"][source_name] = block
+        table = data_dir / f"STAT/{config_sqrts}/hadron_correlation/{source_name}"
         table.mkdir(parents=True, exist_ok=True)
         centers = [0.5 * (lo + hi) for lo, hi in zip(BINS[:-1], BINS[1:], strict=True)]
         data = {
@@ -529,8 +662,9 @@ def _cwd(path: Path):
         os.chdir(previous)
 
 
-def run_pipeline(work: Path, runs: list[dict], k_fractions: dict) -> Path:
-    """Skim, analyze and histogram every chunk, merge all histograms, run the plot stage. Returns final_results.root."""
+def run_pipeline(work: Path, runs: list[dict], k_fractions: dict) -> dict:
+    """Skim every chunk, then per configuration (CONFIGS) analyze and histogram every chunk, merge all histograms and
+    run the plot stage. Returns {configuration: final_results.root}."""
     from jetscape_analysis.analysis import analyze_events_STAT  # noqa: PLC0415
     from jetscape_analysis.analysis.reader import skim_ascii  # noqa: PLC0415
     from plot import histogram_results_STAT, plot_results_STAT  # noqa: PLC0415
@@ -542,11 +676,7 @@ def run_pipeline(work: Path, runs: list[dict], k_fractions: dict) -> Path:
     def stage(name):
         logger.warning(f"closure stage {name} done at {time.time() - start:.1f} s")
 
-    config = work / "config.yaml"
-    write_config(config, work / "data", k_fractions)
-    skim, observables, histograms = work / "skim", work / "observables", work / "histograms"
-    observables.mkdir()
-    histograms.mkdir()
+    skim = work / "skim"
     for run in runs:
         for stem in run["stems"]:
             skim_ascii.SkimAscii(
@@ -555,60 +685,76 @@ def run_pipeline(work: Path, runs: list[dict], k_fractions: dict) -> Path:
                 events_per_chunk=run["chunk"],
             ).skim()
     stage("skim")
-    for chunk in sorted(skim.glob("*_final_state_hadrons_*.parquet")):
-        analyze_events_STAT.AnalyzeJetscapeEvents_STAT(
-            config_file=config, input_file=chunk, output_dir=observables, model_name="jetscape"
-        ).analyze_jetscape_events()
-    stage("analysis")
-    for chunk in sorted(observables.glob("*_observables_*.parquet")):
-        histogram_results_STAT.HistogramResults(
-            config_file=config, input_file=chunk, output_dir=histograms
-        ).histogram_results()
-    stage("histograms")
-    merged = work / f"jetscape_PbPb_closure_{SQRTS}_histograms.root"
-    _merge(merged, sorted(histograms.glob("*.root")))
 
     import ROOT  # noqa: PLC0415
 
     no_pp = work / "no_pp_reference.root"
     ROOT.TFile(str(no_pp), "RECREATE").Close()
-    plots = work / "plots"
-    with _cwd(work):  # custom_data tables are read from data/STAT/... relative to the working directory
-        plot_results_STAT.PlotResults(
-            config_file=config, input_file=merged, output_dir=plots, pp_ref_file=no_pp
-        ).plot_results()
-    stage("plot")
-    return plots / "final_results.root"
+    final_results = {}
+    for config_sqrts in CONFIGS:
+        config = work / f"config_{config_sqrts}.yaml"
+        write_config(config, work / "data", k_fractions, config_sqrts)
+        observables, histograms = work / f"observables_{config_sqrts}", work / f"histograms_{config_sqrts}"
+        observables.mkdir()
+        histograms.mkdir()
+        for chunk in sorted(skim.glob("*_final_state_hadrons_*.parquet")):
+            analyze_events_STAT.AnalyzeJetscapeEvents_STAT(
+                config_file=config, input_file=chunk, output_dir=observables, model_name="jetscape"
+            ).analyze_jetscape_events()
+        stage(f"analysis ({config_sqrts} configuration)")
+        for chunk in sorted(observables.glob("*_observables_*.parquet")):
+            histogram_results_STAT.HistogramResults(
+                config_file=config, input_file=chunk, output_dir=histograms
+            ).histogram_results()
+        stage(f"histograms ({config_sqrts} configuration)")
+        merged = work / f"jetscape_PbPb_closure_{config_sqrts}_histograms.root"
+        _merge(merged, sorted(histograms.glob("*.root")))
+        plots = work / f"plots_{config_sqrts}"
+        with _cwd(work):  # custom_data tables are read from data/STAT/... relative to the working directory
+            plot_results_STAT.PlotResults(
+                config_file=config, input_file=merged, output_dir=plots, pp_ref_file=no_pp
+            ).plot_results()
+        stage(f"plot ({config_sqrts} configuration)")
+        final_results[config_sqrts] = plots / "final_results.root"
+    return final_results
 
 
-def read_results(final_results: Path) -> dict:
-    """{(observable, centrality): {kind: (values, errors)}} for the model (subtracted, unsubtracted) and the ratio."""
+def read_results(final_results: dict) -> dict:
+    """{(observable, centrality): {kind: (values, errors)}} for the model (subtracted, unsubtracted) and the ratio,
+    from the final_results.root of each configuration."""
     import uproot  # noqa: PLC0415
 
     out: dict = {}
-    with uproot.open(final_results) as f:
-        keys = {k.split(";", 1)[0] for k in f.keys()}  # noqa: SIM118
-        for name in OBSERVABLES:
-            for centrality in CLASSES:
-                label = f"hadron_correlation_{name}_{list(centrality)}"
-                entry = {}
-                for kind, key in (
-                    ("model", f"jetscape_distribution_{label}"),
-                    ("unsubtracted", f"jetscape_distribution_unsubtracted_{label}"),
-                    ("ratio", f"ratio_{label}"),
-                ):
-                    if key not in keys:
-                        continue
-                    obj = f[key]
-                    if kind == "ratio":
-                        values = np.asarray(obj.values(axis="y"))
-                        errors = 0.5 * (np.asarray(obj.errors("low", axis="y")) + np.asarray(obj.errors("high", axis="y")))
-                    else:
-                        values = np.asarray(obj.values())
-                        errors = np.asarray(obj.errors())
-                    entry[kind] = (values, errors)
-                out[(name, centrality)] = entry
+    for config_sqrts, path in final_results.items():
+        with uproot.open(path) as f:
+            keys = {k.split(";", 1)[0] for k in f.keys()}  # noqa: SIM118
+            for name, spec in OBSERVABLES.items():
+                if spec.get("config", SQRTS) != config_sqrts:
+                    continue
+                for centrality in CLASSES:
+                    out[(name, centrality)] = _read_entry(f, keys, f"hadron_correlation_{spec['source'][1]}_{list(centrality)}")
     return out
+
+
+def _read_entry(f, keys, label):
+    """Model (subtracted, unsubtracted) and model/data ratio of one observable and centrality: (values, errors)."""
+    entry = {}
+    for kind, key in (
+        ("model", f"jetscape_distribution_{label}"),
+        ("unsubtracted", f"jetscape_distribution_unsubtracted_{label}"),
+        ("ratio", f"ratio_{label}"),
+    ):
+        if key not in keys:
+            continue
+        obj = f[key]
+        if kind == "ratio":
+            values = np.asarray(obj.values(axis="y"))
+            errors = 0.5 * (np.asarray(obj.errors("low", axis="y")) + np.asarray(obj.errors("high", axis="y")))
+        else:
+            values = np.asarray(obj.values())
+            errors = np.asarray(obj.errors())
+        entry[kind] = (values, errors)
+    return entry
 
 
 def summarize(results: dict, k_fractions: dict) -> dict:
@@ -617,6 +763,9 @@ def summarize(results: dict, k_fractions: dict) -> dict:
     for (name, centrality), entry in results.items():
         values, errors = entry["model"]
         expected = truth(name, centrality, k_fractions=k_fractions[centrality])
+        # What the observable would give with charged hadrons at |eta| < 2.5 (wrong slice, or wrong species)
+        spec = OBSERVABLES[name]
+        wrong = expected * acceptance_factor((0.0, 2.5)) / acceptance_factor(spec["eta"], spec.get("species", "charged"))
         for i, (value, error, t) in enumerate(zip(values, errors, expected, strict=True)):
             rows.append(
                 {
@@ -629,6 +778,7 @@ def summarize(results: dict, k_fractions: dict) -> dict:
                     "pull": float((value - t) / error) if error > 0 else float("nan"),
                     "pull_unweighted": float((value - truth(name, centrality, weighted=False, k_fractions=k_fractions[centrality])[i]) / error),
                     "pull_unsubtracted_truth": float((value - truth(name, centrality, subtracted=False, k_fractions=k_fractions[centrality])[i]) / error),
+                    "pull_wrong_acceptance": float((value - wrong[i]) / error),
                 }
             )
     return {"rows": rows}
@@ -648,7 +798,7 @@ def run_closure(work: Path, seed: int, n_per_class: int, events_per_hydro: int) 
 # ---------------------------------------------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------------------------------------------
-# Sample of the pytest: 2 x 20 hydros (plus 4 outside the classes) x 40 events.
+# Sample of the pytest: 2 x 20 hydros (plus 4 outside the classes) x 40 events; 27 observables x 6 bins.
 TEST_SEED = 20261211
 TEST_HYDROS_PER_CLASS = 20
 TEST_EVENTS_PER_HYDRO = 40
@@ -702,7 +852,7 @@ def test_values_recover_truth(closure):
 
 
 def test_jackknife_coverage(closure):
-    """Pulls of all 48 bins: mean and spread as for unit-normal pulls, and the 1 and 2 sigma coverage.
+    """Pulls of all bins: mean and spread as for unit-normal pulls, and the 1 and 2 sigma coverage.
 
     The bins are correlated (the same events enter every observable), so the bounds are wide; the multi-seed study
     (``--seeds``) measures the coverage itself.
@@ -715,14 +865,31 @@ def test_jackknife_coverage(closure):
 
 
 def test_sensitive_to_weights_and_holes(closure):
-    """The sample distinguishes the truth from what an analysis without generator weights, or without hole
-    subtraction, would give: the chi2 against those is much larger."""
+    """The sample distinguishes the truth from what an analysis without generator weights (+21%), or without hole
+    subtraction (-21%), would give: the chi2 against those is larger by more than 30. All bins share the same events,
+    so their fluctuations are correlated: over the 32-seed coverage study the margin was 257 and 278 (medians) and
+    exceeded 30 in 94% and 97% of the samples; at this test's seed it is 306 and 331."""
     rows = closure["summary"]["rows"]
     chi2 = sum(row["pull"] ** 2 for row in rows)
     chi2_unweighted = sum(row["pull_unweighted"] ** 2 for row in rows)
     chi2_unsubtracted = sum(row["pull_unsubtracted_truth"] ** 2 for row in rows)
-    assert chi2_unweighted > 2 * chi2 + 40, (chi2, chi2_unweighted)
-    assert chi2_unsubtracted > 2 * chi2 + 40, (chi2, chi2_unsubtracted)
+    assert chi2_unweighted > chi2 + 30, (chi2, chi2_unweighted)
+    assert chi2_unsubtracted > chi2 + 30, (chi2, chi2_unsubtracted)
+
+
+ACCEPTANCE_OBSERVABLES = ("v2_ep_atlas_eta_0_1", "v2_ep_atlas_eta_1_2", "v2_ep_atlas_eta_2_2p5", "v2_ep_pi0_phenix")
+THRESHOLD_WRONG_ACCEPTANCE = 5.0
+
+
+def test_sensitive_to_acceptance_and_species(closure):
+    """The |eta| slices and the PHENIX pi0 are told apart from charged hadrons at |eta| < 2.5 (whose flow differs by
+    -12%, +10% and +46% for the slices, +43% for pi0): the chi2 against that is larger by more than 5 over their 24
+    bins. A weak test of one sample (the margin was 24 in the median of the 32-seed study, above 5 in 88% of the
+    samples; 13 at this test's seed); the coverage study tests these observables against their truths."""
+    rows = [row for row in closure["summary"]["rows"] if row["observable"] in ACCEPTANCE_OBSERVABLES]
+    chi2 = sum(row["pull"] ** 2 for row in rows)
+    chi2_wrong = sum(row["pull_wrong_acceptance"] ** 2 for row in rows)
+    assert chi2_wrong > chi2 + THRESHOLD_WRONG_ACCEPTANCE, (chi2, chi2_wrong)
 
 
 def test_unsubtracted_result(closure):
@@ -737,7 +904,8 @@ def test_unsubtracted_result(closure):
 
 
 def test_truth_factors():
-    """The truth's ingredients: the bin averages of s(pT) and h(pT-hat), and the resolution formula's limits."""
+    """The truth's ingredients: the bin averages of s(pT) and h(pT-hat), the resolution formula's limits and inverse,
+    and the acceptance factors."""
     lo, hi = 10.0, 14.0
     pt = np.linspace(lo, hi, 400001)
     np.testing.assert_allclose(spectrum_factor(lo, hi), np.sum(s_of_pt(pt) / pt) / np.sum(1 / pt), rtol=1e-6)
@@ -745,6 +913,12 @@ def test_truth_factors():
     assert pthat_factor(False) > 1.15 * pthat_factor(True)
     assert resolution(1e-3) == pytest.approx(np.sqrt(np.pi) / 2 * 1e-3, rel=1e-5)
     assert resolution(8.0) == pytest.approx(1.0, abs=5e-3)
+    assert inverse_resolution(float(resolution(1.3))) == pytest.approx(1.3, rel=1e-9)
+    assert acceptance_factor((0.0, 1.0)) == pytest.approx(1.0)
+    assert acceptance_factor((2.0, 2.5)) == pytest.approx(0.6)
+    assert acceptance_factor((0.0, 0.35), "pi0") == pytest.approx(PI0_FLOW)
+    # |eta| < 2.5: (0.45 * 1 + 0.28 * 0.8 + 0.12 * 0.6) / 0.85
+    assert acceptance_factor((0.0, 2.5)) == pytest.approx(0.746 / 0.85)
 
 
 # ---------------------------------------------------------------------------------------------------------------
