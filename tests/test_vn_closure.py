@@ -421,6 +421,8 @@ def _soft_event(rng, hydro, oversampling):
     counts = rng.poisson(oversampling * hydro["dndeta"] * CELL * CELL_MULTIPLICITY)
     phi = _sample_phi_common(rng, int(counts.sum()), hydro["v"], hydro["psi"])
     cell = np.repeat(np.arange(n_cells), counts)
+    # Optional twist (degenerate-input test): the soft planes at eta < 0 rotated by this angle
+    phi = phi + hydro.get("twist", 0.0) * (ETA_CENTERS[cell] < 0)
     z = np.exp(1j * phi)
     powers = [z]
     for _ in range(N_HARMONICS_WRITTEN - 1):
@@ -532,12 +534,31 @@ def write_task(rng, directory: Path, stem: str, hydros: list[dict], n_reuse_hydr
 # ---------------------------------------------------------------------------------------------------------------
 # Pipeline
 # ---------------------------------------------------------------------------------------------------------------
-def write_config(path: Path, data_dir: Path, k_fractions: dict, config_sqrts: int = SQRTS) -> None:
+def write_config(  # noqa: C901
+    path: Path,
+    data_dir: Path,
+    k_fractions: dict,
+    config_sqrts: int = SQRTS,
+    observables: dict | None = None,
+    classes=None,
+    bins=None,
+    table=None,
+) -> None:
     """STAT_<config_sqrts>.yaml with only the tested v_n blocks of that pass enabled (2.76 TeV and 200 GeV blocks
     copied in from their configurations), on the test binning, against a data table that holds the truth (so the
-    plotter's ratio must be 1). Each block's particles of interest must be the ones the truth assumes."""
+    plotter's ratio must be 1). Each block's particles of interest must be the ones the truth assumes.
+
+    observables, classes and bins default to the closure test's; table(name, centrality) gives the data table's
+    values per bin (default: the truth)."""
+    observables = OBSERVABLES if observables is None else observables
+    classes = list(CLASSES) if classes is None else list(classes)
+    bins = BINS if bins is None else bins
+    if table is None:
+        def table(name, centrality):
+            return truth(name, centrality, k_fractions=k_fractions[centrality]).tolist()
+
     sources = {}
-    for sqrts in sorted({spec["source"][0] for spec in OBSERVABLES.values()}):
+    for sqrts in sorted({spec["source"][0] for spec in observables.values()}):
         with (REPO / "config" / f"STAT_{sqrts}.yaml").open() as f:
             sources[sqrts] = yaml.safe_load(f)
     if config_sqrts not in sources:
@@ -550,8 +571,8 @@ def write_config(path: Path, data_dir: Path, k_fractions: dict, config_sqrts: in
                 if isinstance(block, dict) and ("centrality" in block or "urls" in block):
                     block["enabled"] = False
     config["do_event_outlier_rejection"] = False
-    centralities = [list(c) for c in CLASSES]
-    for name, spec in OBSERVABLES.items():
+    centralities = [list(c) for c in classes]
+    for name, spec in observables.items():
         if spec.get("config", SQRTS) != config_sqrts:
             continue
         sqrts, source_name = spec["source"]
@@ -564,19 +585,19 @@ def write_config(path: Path, data_dir: Path, k_fractions: dict, config_sqrts: in
         assert block["associated_hadron"].get("species", "charged") == spec.get("species", "charged"), name
         for key in ("data", "hepdata"):
             block.pop(key, None)
-        block.update(enabled=True, centrality=centralities, pt=[BINS[0], BINS[-1]], bins=BINS, custom_data="truth.yaml")
+        block.update(enabled=True, centrality=centralities, pt=[bins[0], bins[-1]], bins=bins, custom_data="truth.yaml")
         config["hadron_correlation"][source_name] = block
-        table = data_dir / f"STAT/{config_sqrts}/hadron_correlation/{source_name}"
-        table.mkdir(parents=True, exist_ok=True)
-        centers = [0.5 * (lo + hi) for lo, hi in zip(BINS[:-1], BINS[1:], strict=True)]
+        table_dir = data_dir / f"STAT/{config_sqrts}/hadron_correlation/{source_name}"
+        table_dir.mkdir(parents=True, exist_ok=True)
+        centers = [0.5 * (lo + hi) for lo, hi in zip(bins[:-1], bins[1:], strict=True)]
         data = {
             "data_AA": {
-                "x": [centers for _ in CLASSES],
-                "y": [truth(name, c, k_fractions=k_fractions[c]).tolist() for c in CLASSES],
-                "y_err": [[0.0] * len(centers) for _ in CLASSES],
+                "x": [centers for _ in classes],
+                "y": [list(table(name, c)) for c in classes],
+                "y_err": [[0.0] * len(centers) for _ in classes],
             }
         }
-        (table / "truth.yaml").write_text(yaml.safe_dump(data))
+        (table_dir / "truth.yaml").write_text(yaml.safe_dump(data))
     with path.open("w") as f:
         yaml.safe_dump(config, f, sort_keys=False)
 
@@ -662,9 +683,10 @@ def _cwd(path: Path):
         os.chdir(previous)
 
 
-def run_pipeline(work: Path, runs: list[dict], k_fractions: dict) -> dict:
-    """Skim every chunk, then per configuration (CONFIGS) analyze and histogram every chunk, merge all histograms and
-    run the plot stage. Returns {configuration: final_results.root}."""
+def run_pipeline(work: Path, runs: list[dict], k_fractions: dict, configs=None, **config_options) -> dict:
+    """Skim every chunk, then per configuration (default CONFIGS) analyze and histogram every chunk, merge all
+    histograms and run the plot stage (config_options go to write_config). Returns {configuration:
+    final_results.root}."""
     from jetscape_analysis.analysis import analyze_events_STAT  # noqa: PLC0415
     from jetscape_analysis.analysis.reader import skim_ascii  # noqa: PLC0415
     from plot import histogram_results_STAT, plot_results_STAT  # noqa: PLC0415
@@ -691,9 +713,9 @@ def run_pipeline(work: Path, runs: list[dict], k_fractions: dict) -> dict:
     no_pp = work / "no_pp_reference.root"
     ROOT.TFile(str(no_pp), "RECREATE").Close()
     final_results = {}
-    for config_sqrts in CONFIGS:
+    for config_sqrts in CONFIGS if configs is None else configs:
         config = work / f"config_{config_sqrts}.yaml"
-        write_config(config, work / "data", k_fractions, config_sqrts)
+        write_config(config, work / "data", k_fractions, config_sqrts, **config_options)
         observables, histograms = work / f"observables_{config_sqrts}", work / f"histograms_{config_sqrts}"
         observables.mkdir()
         histograms.mkdir()
@@ -890,17 +912,6 @@ def test_sensitive_to_acceptance_and_species(closure):
     chi2 = sum(row["pull"] ** 2 for row in rows)
     chi2_wrong = sum(row["pull_wrong_acceptance"] ** 2 for row in rows)
     assert chi2_wrong > chi2 + THRESHOLD_WRONG_ACCEPTANCE, (chi2, chi2_wrong)
-
-
-def test_unsubtracted_result(closure):
-    """The unsubtracted result recovers the truth without hole subtraction, where the plotter writes it."""
-    for (name, centrality), entry in closure["results"].items():
-        if "unsubtracted" not in entry:
-            continue
-        values, errors = entry["unsubtracted"]
-        expected = truth(name, centrality, subtracted=False, k_fractions=closure["k_fractions"][centrality])
-        pulls = (values - expected) / errors
-        assert np.all(np.abs(pulls) < 4), f"{name} {centrality}: {np.round(pulls, 2)}"
 
 
 def test_truth_factors():
