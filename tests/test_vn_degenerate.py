@@ -177,12 +177,16 @@ def test_every_result_written(degenerate):
 
 
 def test_no_nan_or_inf(degenerate):
-    """No NaN or infinity reaches final_results.root or final_results.h5."""
+    """No NaN or infinity reaches final_results.root; final_results.h5 has NaN exactly in the undefined v_n bins."""
     for key, (values, errors) in degenerate["model"].items():
         assert np.all(np.isfinite(values)), (key, values, errors)
         assert np.all(np.isfinite(errors)), (key, values, errors)
+        label = f"jetscape_distribution_hadron_correlation_{key[0]}_{list(key[1])}"
+        for suffix in ("_values", "_errors"):
+            h5 = degenerate["h5"][label + suffix]
+            np.testing.assert_array_equal(np.isnan(h5), _undefined(values, errors), err_msg=label + suffix)
     for key, values in degenerate["h5"].items():
-        assert np.all(np.isfinite(values)), (key, values)
+        assert not np.any(np.isinf(values)), (key, values)
 
 
 def test_bins_defined_or_empty(degenerate):
@@ -229,14 +233,10 @@ def test_ratio_finite(degenerate):
         assert np.all(np.isfinite(values)), (key, values)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Undefined v_n bins are written to final_results.h5 as 0 with error 0, which the calibration tables "
-    "cannot tell from a prediction of v_n = 0 (reported, not fixed)",
-)
 def test_undefined_bins_distinguishable_in_h5(degenerate):
-    """An undefined bin should reach the calibration input marked as undefined, not as v_n = 0 +- 0."""
+    """An undefined bin reaches the calibration input as NaN, not as v_n = 0 +- 0."""
     for name in TWISTED_UNDEFINED:
         key = f"jetscape_distribution_hadron_correlation_{name}_{list(TWISTED)}"
         values, errors = degenerate["h5"][f"{key}_values"], degenerate["h5"][f"{key}_errors"]
-        assert not np.any((values == 0) & (errors == 0)), (name, values, errors)
+        assert np.all(np.isnan(values)), (name, values)
+        assert np.all(np.isnan(errors)), (name, errors)

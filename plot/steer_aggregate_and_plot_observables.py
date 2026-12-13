@@ -213,6 +213,28 @@ def parse_table_key(key: str, observables: dict[str, list[str]]) -> tuple[str, s
     return None
 
 
+def drop_undefined_bins(
+    df_prediction: pd.DataFrame, df_values: pd.DataFrame | None, data: np.ndarray | None
+) -> tuple[pd.DataFrame, np.ndarray | None, int]:
+    """Remove the bins that are undefined (NaN) at any design point from a prediction table and its data.
+
+    final_results.h5 writes a v_n bin as NaN where it is undefined (no particles, no reference, or an undefined
+    resolution or jackknife; see write_output_objects in plot_results_STAT.py). The calibration needs the same bins
+    at every design point, so such a bin leaves the table. The mask comes from the values table (df_values, indexed
+    by bin, one column per design point), so the values and errors tables lose the same bins; df_prediction may be a
+    subset of its rows. The data rows go with the prediction rows when they correspond one to one.
+    Returns the prediction, the data and the number of bins removed.
+    """
+    if df_values is None:
+        return df_prediction, data, 0
+    undefined = df_values.isna().any(axis=1).reindex(df_prediction.index, fill_value=False).to_numpy(dtype=bool)
+    if not np.any(undefined):
+        return df_prediction, data, 0
+    if data is not None and data.shape[0] == len(undefined):
+        data = data[~undefined, :]
+    return df_prediction.loc[~undefined, :], data, int(undefined.sum())
+
+
 def download_server(facilities: list[str], runs: dict, buffer_size: int = 5) -> None:  # noqa: C901
     """Download server for retrieving final state hadron files from remote facilities.
 
@@ -1076,6 +1098,17 @@ def main():  # noqa: C901
                                 logger.info(
                                     f"Mismatch of number of bins: prediction ({df_prediction.to_numpy().shape[0]}) vs. data ({data.shape[0]})"
                                 )
+
+                        # Remove bins that are undefined (NaN) at any design point (see drop_undefined_bins)
+                        df_values = output_dict["values"].get(
+                            key if type == "values" else f"{key.rsplit('_', 1)[0]}_values"
+                        )
+                        df_prediction, data, n_undefined = drop_undefined_bins(df_prediction, df_values, data)
+                        if n_undefined:
+                            logger.info(
+                                f"  {observable_name_prediction}: dropped {n_undefined} bins undefined at one or more "
+                                "design points"
+                            )
 
                         # Remove rows with leading zeros (corresponding to bins below the min_pt cut)
                         n_zero_rows = 0

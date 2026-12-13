@@ -174,6 +174,8 @@ class PlotResults(common_base.CommonBase):
 
         # We will write final results after all scaling steps, along with data, to file
         self.output_dict = {}
+        # Labels of the flow (v_n) observables plotted; their undefined bins are written to final_results.h5 as NaN
+        self.flow_labels: set[str] = set()
 
         logger.info(self)
 
@@ -1767,6 +1769,7 @@ class PlotResults(common_base.CommonBase):
 
         if plot_results_STAT_utils.is_flow_observable(observable):
             # for hadron v_n
+            self.flow_labels.add(label)
             if self.observable_settings["jetscape_distribution"]:
                 self.plot_distribution_and_ratio(observable_type, observable, centrality, label, pt_suffix=pt_suffix)
             return
@@ -2659,10 +2662,22 @@ class PlotResults(common_base.CommonBase):
                             bin_edges = uproot_file[key].axis().edges()
                             values = uproot_file[key].values()
                             errors = uproot_file[key].errors()
+                            if self._is_flow_distribution(key):
+                                # An undefined v_n bin (no particles, no reference, or an undefined resolution or
+                                # jackknife) is left empty in the ROOT histogram: content 0, error 0. A defined bin
+                                # always has a positive jackknife error, so 0 +- 0 marks it unambiguously. It is
+                                # written here as NaN, so the calibration tables cannot read it as v_n = 0 +- 0.
+                                undefined = (values == 0) & (errors == 0)
+                                values = np.where(undefined, np.nan, values)
+                                errors = np.where(undefined, np.nan, errors)
 
                             hf.create_dataset(f"{key}_bin_edges", data=bin_edges)
                             hf.create_dataset(f"{key}_values", data=values)
                             hf.create_dataset(f"{key}_errors", data=errors)
+
+    def _is_flow_distribution(self, key: str) -> bool:
+        """True for a JETSCAPE distribution (any collection label) of a plotted flow (v_n) observable."""
+        return key.startswith("jetscape_distribution") and any(key.endswith(f"_{label}") for label in self.flow_labels)
 
     # -------------------------------------------------------------------------------------------
     # Generate pptx of one plot per slide, for convenience
