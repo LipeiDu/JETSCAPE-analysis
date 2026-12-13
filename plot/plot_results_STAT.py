@@ -1771,6 +1771,10 @@ class PlotResults(common_base.CommonBase):
             # for hadron v_n
             self.flow_labels.add(label)
             if self.observable_settings["jetscape_distribution"]:
+                # v_n is compared directly with the measured v_n (no pp ratio): the data table pairs the
+                # prediction bins with the measured values, as for the other observables
+                if self.is_AA:
+                    self.write_experimental_data(label)
                 self.plot_distribution_and_ratio(observable_type, observable, centrality, label, pt_suffix=pt_suffix)
             return
 
