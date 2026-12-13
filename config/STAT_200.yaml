@@ -568,8 +568,9 @@ hadron_correlation:
     # One wide class: the cumulant sums add every 20-60% event, so the sample must have equal events per % of
     # centrality over 20-60% (as minimum-bias data do), or v2{4} is biased toward the over-sampled classes.
     centrality: [[20, 60]]
-    # Figure 2 bins are 4.55-6.55, 6.55-9.55, 9.55-12.05 GeV above 4.5 GeV; the cut keeps the first bin whole.
-    pt: [4.5, 12.1]
+    # Figure 2 bins above 4.5 GeV are 4.55-6.55, 6.55-9.55 and 9.55-12.05 GeV. The cut starts at the 4.55 GeV edge,
+    # so the 3.65-4.55 GeV bin below it stays empty rather than holding a 4.5-4.55 GeV sliver.
+    pt: [4.55, 12.1]
 
     # STAR PRL 93 (2004) 252301, Figure 2 (20-60%, stated in the text): generating-function cumulants with TPC tracks
     # (|eta| < 1.3, as in the 130 GeV analysis). Here: Q-cumulants with the soft Qn cells at |eta| < 1.3 as reference.
@@ -636,8 +637,9 @@ hadron_correlation:
     # One wide class: the cumulant sums add every 20-60% event, so the sample must have equal events per % of
     # centrality over 20-60% (as minimum-bias data do), or v2{2} is biased toward the over-sampled classes.
     centrality: [[20, 60]]
-    # Figure 2 bins are 4.55-6.55, 6.55-9.55, 9.55-12.05 GeV above 4.5 GeV; the cut keeps the first bin whole.
-    pt: [4.5, 12.1]
+    # Figure 2 bins above 4.5 GeV are 4.55-6.55, 6.55-9.55 and 9.55-12.05 GeV. The cut starts at the 4.55 GeV edge,
+    # so the 3.65-4.55 GeV bin below it stays empty rather than holding a 4.5-4.55 GeV sliver.
+    pt: [4.55, 12.1]
 
     # STAR PRL 93 (2004) 252301, Figure 2, v2{2} (triangles; 20-60%): two-particle cumulants with TPC tracks
     # (|eta| < 1.3), no eta gap. Here: <<2'>>/sqrt(<<2>>) with the soft Qn cells at |eta| < 1.3, which carry no jet-jet
