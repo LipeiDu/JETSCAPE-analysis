@@ -760,17 +760,15 @@ class PlotUtils(common_base.CommonBase):
 
             new_content = h_y / gy
 
-            # Combine tgraph and histogram relative uncertainties in quadrature
-            if gy > 0.0 and h_y > 0.0:
-                if include_tgraph_uncertainties:
-                    new_error_low = np.sqrt(pow(yErrLow / gy, 2) + pow(h_error / h_y, 2)) * new_content
-                    new_error_up = np.sqrt(pow(yErrUp / gy, 2) + pow(h_error / h_y, 2)) * new_content
-                else:
-                    new_error_low = h_error / h_y * new_content
-                    new_error_up = h_error / h_y * new_content
+            # Combine tgraph and histogram relative uncertainties in quadrature. The magnitude |h/g| scales them,
+            # so a negative model or data value (e.g. a v_n that fluctuates below zero) keeps both uncertainties
+            # and a positive error.
+            if include_tgraph_uncertainties:
+                new_error_low = np.sqrt(pow(yErrLow / gy, 2) + pow(h_error / h_y, 2)) * abs(new_content)
+                new_error_up = np.sqrt(pow(yErrUp / gy, 2) + pow(h_error / h_y, 2)) * abs(new_content)
             else:
-                new_error_low = (yErrLow / gy) * new_content
-                new_error_up = (yErrUp / gy) * new_content
+                new_error_low = abs(h_error / gy)
+                new_error_up = new_error_low
 
             # Place the ratio point at the histogram bin center (matches the MC band's x and the
             # pre-rewrite behavior) rather than the raw data x, so the lower panel stays aligned.
