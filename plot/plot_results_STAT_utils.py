@@ -296,7 +296,7 @@ class PlotUtils(common_base.CommonBase):
     # Axis of the data graph. A table that gives one pT per point (no edges), with
     # edges set in the config `bins`: each point goes to the configured bin that
     # contains it, as in the histogram. The point is the mean pT of its bin, not the
-    # centre, so midpoint edges would be wrong (e.g. CMS vn).
+    # centre, so midpoint edges would be wrong (e.g. CMS tables that give the mean pT of each bin).
     # ---------------------------------------------------------------
     def _data_axis(self, ind_values, block, observable):
         if block.get("bins") is not None and _center_only(ind_values):
@@ -417,7 +417,7 @@ class PlotUtils(common_base.CommonBase):
 
         # Some data blocks name the jet-pT bin `pt` instead of `jet_pt` (2.76 TeV mass_alice: one
         # PbPb table per jet-pT bin, keyed { pt: 60.0_80.0 }). An unknown key imposes no condition,
-        # so every jet-pT bin used to match the first table. Treat `pt` as the jet-pT bin only where
+        # so every jet-pT bin would match the first table. Treat `pt` as the jet-pT bin only where
         # it varies across the tables; a single `pt` value (e.g. a hadron or jet spectrum's overall
         # range) cannot select a table and is left alone.
         pt_values = {str(e.get("parameters", {})["pt"]) for e in expanded if "pt" in e.get("parameters", {})}
