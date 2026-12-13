@@ -850,7 +850,16 @@ def test_data_tables_written(closure):
     """Every v_n observable and class gets a Data_*.dat table (the input of the calibration's data), on the
     prediction binning, holding the measured values (here the truth)."""
     data_dir = closure["work"] / "Data"
+    # The configurations share one Data directory, and a block name can occur in several of them (v2_ep_atlas at
+    # 5.02 and 2.76 TeV): its table holds the observable of the configuration that ran last.
+    last = {}
+    for config_sqrts in CONFIGS:
+        for name, spec in OBSERVABLES.items():
+            if spec.get("config", SQRTS) == config_sqrts:
+                last[spec["source"][1]] = name
     for name, spec in OBSERVABLES.items():
+        if last[spec["source"][1]] != name:
+            continue
         for centrality in CLASSES:
             path = data_dir / f"Data_hadron_correlation_{spec['source'][1]}_{list(centrality)}.dat"
             assert path.is_file(), f"{name} {centrality}: no data table {path.name}"
