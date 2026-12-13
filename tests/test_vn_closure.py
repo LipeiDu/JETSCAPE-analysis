@@ -814,7 +814,7 @@ def run_closure(work: Path, seed: int, n_per_class: int, events_per_hydro: int) 
     logger.warning(f"closure generation: {time.time() - start:.1f} s")
     final_results = run_pipeline(work, runs, k_fractions)
     results = read_results(final_results)
-    return {"results": results, "summary": summarize(results, k_fractions), "k_fractions": k_fractions}
+    return {"results": results, "summary": summarize(results, k_fractions), "k_fractions": k_fractions, "work": work}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -844,6 +844,21 @@ def test_every_observable_has_a_result(closure):
             values, errors = entry["model"]
             assert np.all(np.isfinite(values)) and np.all(values != 0), f"{name} {centrality}: empty bins {values}"
             assert np.all(errors > 0), f"{name} {centrality}: errors {errors}"
+
+
+def test_data_tables_written(closure):
+    """Every v_n observable and class gets a Data_*.dat table (the input of the calibration's data), on the
+    prediction binning, holding the measured values (here the truth)."""
+    data_dir = closure["work"] / "Data"
+    for name, spec in OBSERVABLES.items():
+        for centrality in CLASSES:
+            path = data_dir / f"Data_hadron_correlation_{spec['source'][1]}_{list(centrality)}.dat"
+            assert path.is_file(), f"{name} {centrality}: no data table {path.name}"
+            table = np.loadtxt(path, ndmin=2)
+            np.testing.assert_allclose(table[:, 0], BINS[:-1], err_msg=f"{name} {centrality}: x_min")
+            np.testing.assert_allclose(table[:, 1], BINS[1:], err_msg=f"{name} {centrality}: x_max")
+            expected = truth(name, centrality, k_fractions=closure["k_fractions"][centrality])
+            np.testing.assert_allclose(table[:, 2], expected, rtol=1e-6, err_msg=f"{name} {centrality}: values")
 
 
 def test_ratio_is_model_over_truth(closure):
