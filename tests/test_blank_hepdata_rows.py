@@ -8,7 +8,10 @@ import numpy as np
 import pytest
 import yaml
 
-sys.modules.setdefault("ROOT", mock.MagicMock())
+try:  # the real ROOT where installed, so tests run after this one in the same session do not get the mock
+    import ROOT  # noqa: F401
+except ImportError:
+    sys.modules.setdefault("ROOT", mock.MagicMock())
 REPO = Path(__file__).parent.parent
 sys.path.insert(0, str(REPO / "plot"))
 plot_utils = pytest.importorskip("plot_results_STAT_utils")
